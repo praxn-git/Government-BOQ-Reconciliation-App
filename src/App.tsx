@@ -7,7 +7,7 @@ import {
   Download,
   RefreshCw,
   Trash2,
-  Check
+  Check,
 } from "lucide-react";
 import { Header, type StandardType } from "./components/Header";
 import { Footer } from "./components/Footer";
@@ -39,7 +39,8 @@ const MOCK_RESULTS: BOQRow[] = [
     id: "row-1",
     itemCode: "4.1.1",
     pageNo: "P-45",
-    description: "Providing and laying cement concrete 1:2:4 (1 cement : 2 coarse sand : 4 graded stone aggregate 20mm nominal size)",
+    description:
+      "Providing and laying cement concrete 1:2:4 (1 cement : 2 coarse sand : 4 graded stone aggregate 20mm nominal size)",
     unit: "cum",
     masterUnit: "cum",
     quantity: 15.5,
@@ -53,7 +54,8 @@ const MOCK_RESULTS: BOQRow[] = [
     id: "row-2",
     itemCode: "4.1.3",
     pageNo: "P-46",
-    description: "Providing and laying cement concrete 1:1.5:3 (1 cement : 1.5 coarse sand : 3 graded stone aggregate)",
+    description:
+      "Providing and laying cement concrete 1:1.5:3 (1 cement : 1.5 coarse sand : 3 graded stone aggregate)",
     unit: "cum",
     masterUnit: "cum",
     quantity: 10.0,
@@ -67,7 +69,8 @@ const MOCK_RESULTS: BOQRow[] = [
     id: "row-3",
     itemCode: "18.7.1",
     pageNo: "P-112",
-    description: "Providing and fixing G.I. pipes complete with G.I. fittings including trenching and refilling: 25 mm dia nominal bore",
+    description:
+      "Providing and fixing G.I. pipes min. standard class complete with fittings: 25 mm dia",
     unit: "sqm",
     masterUnit: "metre",
     quantity: 120.0,
@@ -81,7 +84,8 @@ const MOCK_RESULTS: BOQRow[] = [
     id: "row-4",
     itemCode: "NS-01",
     pageNo: "N/A",
-    description: "Specialized hydraulic dismantling of existing deteriorated RCC column heads using non-explosive expanding agents",
+    description:
+      "Specialized hydraulic dismantling of existing deteriorated RCC column heads",
     unit: "job",
     quantity: 2.0,
     draftRate: 15000.0,
@@ -158,7 +162,7 @@ export default function App() {
   return (
     <div className="min-h-screen flex flex-col bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 font-sans transition-colors duration-200">
 
-      {/* Standalone Header */}
+      {/* Header */}
       <Header
         standard={standard}
         setStandard={setStandard}
@@ -166,12 +170,12 @@ export default function App() {
         setIsDarkMode={setIsDarkMode}
       />
 
-      {/* Main Content Area */}
-      <main className="flex-1 max-w-7xl w-full mx-auto p-6 md:p-8 space-y-8">
+      {/* Main Container */}
+      <main className="flex-1 max-w-7xl w-full mx-auto p-4 sm:p-6 md:p-8 space-y-6 sm:space-y-8">
 
         {/* Upload Panels */}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-          <div className="border-2 border-dashed border-slate-300 dark:border-slate-800 hover:border-blue-500 bg-white dark:bg-slate-900/40 rounded-2xl p-6 text-center transition shadow-sm">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-6">
+          <div className="border-2 border-dashed border-slate-300 dark:border-slate-800 hover:border-blue-500 bg-white dark:bg-slate-900/40 rounded-2xl p-5 sm:p-6 text-center transition shadow-sm">
             <input
               type="file"
               id="master-upload"
@@ -180,18 +184,22 @@ export default function App() {
               onChange={(e) => setMasterFile(e.target.files?.[0] || null)}
             />
             <label htmlFor="master-upload" className="cursor-pointer flex flex-col items-center">
-              <Upload className="w-9 h-9 text-blue-600 dark:text-blue-400 mb-2" />
-              <span className="font-semibold text-slate-900 dark:text-white">Upload Official Master SOR / BOQ</span>
-              <span className="text-xs text-slate-500 dark:text-slate-400 mt-1">Accepts baseline .xlsx, .xlsm, or structured .pdf</span>
+              <Upload className="w-8 h-8 sm:w-9 sm:h-9 text-blue-600 dark:text-blue-400 mb-2" />
+              <span className="font-semibold text-sm sm:text-base text-slate-900 dark:text-white">
+                Upload Official Master SOR / BOQ
+              </span>
+              <span className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                Accepts baseline .xlsx, .xlsm, or structured .pdf
+              </span>
               {masterFile && (
-                <span className="mt-3 px-3 py-1 bg-blue-100 dark:bg-blue-500/20 text-blue-700 dark:text-blue-300 text-xs rounded-full border border-blue-200 dark:border-blue-500/30">
+                <span className="mt-3 px-3 py-1 bg-blue-100 dark:bg-blue-500/20 text-blue-700 dark:text-blue-300 text-xs rounded-full border border-blue-200 dark:border-blue-500/30 break-all max-w-full">
                   {masterFile.name}
                 </span>
               )}
             </label>
           </div>
 
-          <div className="border-2 border-dashed border-slate-300 dark:border-slate-800 hover:border-amber-500 bg-white dark:bg-slate-900/40 rounded-2xl p-6 text-center transition shadow-sm">
+          <div className="border-2 border-dashed border-slate-300 dark:border-slate-800 hover:border-amber-500 bg-white dark:bg-slate-900/40 rounded-2xl p-5 sm:p-6 text-center transition shadow-sm">
             <input
               type="file"
               id="draft-upload"
@@ -200,11 +208,15 @@ export default function App() {
               onChange={(e) => setDraftFile(e.target.files?.[0] || null)}
             />
             <label htmlFor="draft-upload" className="cursor-pointer flex flex-col items-center">
-              <Upload className="w-9 h-9 text-amber-600 dark:text-amber-400 mb-2" />
-              <span className="font-semibold text-slate-900 dark:text-white">Upload Branch Draft Estimate</span>
-              <span className="text-xs text-slate-500 dark:text-slate-400 mt-1">Human-prepared field estimate to be checked</span>
+              <Upload className="w-8 h-8 sm:w-9 sm:h-9 text-amber-600 dark:text-amber-400 mb-2" />
+              <span className="font-semibold text-sm sm:text-base text-slate-900 dark:text-white">
+                Upload Branch Draft Estimate
+              </span>
+              <span className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                Human-prepared field estimate to be checked
+              </span>
               {draftFile && (
-                <span className="mt-3 px-3 py-1 bg-amber-100 dark:bg-amber-500/20 text-amber-700 dark:text-amber-300 text-xs rounded-full border border-amber-200 dark:border-amber-500/30">
+                <span className="mt-3 px-3 py-1 bg-amber-100 dark:bg-amber-500/20 text-amber-700 dark:text-amber-300 text-xs rounded-full border border-amber-200 dark:border-amber-500/30 break-all max-w-full">
                   {draftFile.name}
                 </span>
               )}
@@ -217,12 +229,12 @@ export default function App() {
           <button
             onClick={handleRunAudit}
             disabled={isProcessing || !masterFile || !draftFile}
-            className="flex items-center gap-2 bg-blue-600 hover:bg-blue-500 disabled:bg-slate-300 dark:disabled:bg-slate-800 disabled:text-slate-500 dark:disabled:text-slate-600 text-white px-6 py-3 rounded-xl font-bold transition shadow-lg shadow-blue-600/20 dark:shadow-blue-900/30"
+            className="w-full sm:w-auto flex items-center justify-center gap-2 bg-blue-600 hover:bg-blue-500 disabled:bg-slate-300 dark:disabled:bg-slate-800 disabled:text-slate-500 dark:disabled:text-slate-600 text-white px-6 py-3 rounded-xl font-bold transition shadow-lg shadow-blue-600/20 dark:shadow-blue-900/30 text-sm sm:text-base"
           >
             {isProcessing ? (
               <>
                 <RefreshCw className="w-5 h-5 animate-spin" />
-                Processing Files with Rust Engine...
+                Auditing Files...
               </>
             ) : (
               <>
@@ -236,25 +248,43 @@ export default function App() {
         {/* Audit Results Table */}
         {results && (
           <div className="space-y-6 pt-2">
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+
+            {/* Metric Summary Cards */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 rounded-xl shadow-sm">
-                <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">Original Field Total</span>
-                <p className="text-2xl font-bold text-slate-900 dark:text-slate-100 mt-1">₹{totalDraftValue.toLocaleString()}</p>
+                <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
+                  Original Field Total
+                </span>
+                <p className="text-xl sm:text-2xl font-bold text-slate-900 dark:text-slate-100 mt-1">
+                  ₹{totalDraftValue.toLocaleString()}
+                </p>
               </div>
               <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 rounded-xl shadow-sm">
-                <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">Rectified Official Total</span>
-                <p className="text-2xl font-bold text-emerald-600 dark:text-emerald-400 mt-1">₹{totalRectifiedValue.toLocaleString()}</p>
+                <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
+                  Rectified Official Total
+                </span>
+                <p className="text-xl sm:text-2xl font-bold text-emerald-600 dark:text-emerald-400 mt-1">
+                  ₹{totalRectifiedValue.toLocaleString()}
+                </p>
               </div>
               <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 rounded-xl shadow-sm">
-                <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">Non-Schedule Exceptions</span>
-                <p className={`text-2xl font-bold mt-1 ${pendingExceptions > 0 ? "text-amber-600 dark:text-amber-400" : "text-slate-400"}`}>
+                <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
+                  Non-Schedule Exceptions
+                </span>
+                <p
+                  className={`text-xl sm:text-2xl font-bold mt-1 ${pendingExceptions > 0
+                      ? "text-amber-600 dark:text-amber-400"
+                      : "text-slate-400"
+                    }`}
+                >
                   {pendingExceptions} Pending Review
                 </p>
               </div>
             </div>
 
-            <div className="border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden bg-white dark:bg-slate-900/40 shadow-sm">
-              <table className="w-full text-left border-collapse">
+            {/* Scrollable Table Wrapper */}
+            <div className="border border-slate-200 dark:border-slate-800 rounded-2xl overflow-x-auto bg-white dark:bg-slate-900/40 shadow-sm">
+              <table className="w-full min-w-[800px] text-left border-collapse">
                 <thead>
                   <tr className="bg-slate-100 dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 text-xs font-bold text-slate-600 dark:text-slate-400 uppercase tracking-wider">
                     <th className="p-4">Item Code / Page</th>
@@ -272,26 +302,41 @@ export default function App() {
                   {results.map((row) => (
                     <tr
                       key={row.id}
-                      className={`hover:bg-slate-50 dark:hover:bg-slate-800/40 transition ${row.userDecision === "DISCARD" ? "opacity-40 line-through" : ""
+                      className={`hover:bg-slate-50 dark:hover:bg-slate-800/40 transition ${row.userDecision === "DISCARD"
+                          ? "opacity-40 line-through"
+                          : ""
                         }`}
                     >
                       <td className="p-4 font-mono text-xs text-blue-600 dark:text-blue-400 font-bold whitespace-nowrap">
-                        {row.itemCode} <span className="text-slate-400 dark:text-slate-500">({row.pageNo})</span>
+                        {row.itemCode}{" "}
+                        <span className="text-slate-400 dark:text-slate-500 font-normal">
+                          ({row.pageNo})
+                        </span>
                       </td>
-                      <td className="p-4 max-w-sm text-slate-700 dark:text-slate-300 line-clamp-2">
+                      <td className="p-4 max-w-xs sm:max-w-sm text-slate-700 dark:text-slate-300 line-clamp-2">
                         {row.description}
                       </td>
                       <td className="p-4 whitespace-nowrap">
                         {row.status === "UNIT_MISMATCH" ? (
-                          <span className="text-rose-600 dark:text-rose-400 font-bold">{row.unit} (Exp: {row.masterUnit})</span>
+                          <span className="text-rose-600 dark:text-rose-400 font-bold">
+                            {row.unit} (Exp: {row.masterUnit})
+                          </span>
                         ) : (
-                          <span className="text-slate-600 dark:text-slate-400">{row.unit}</span>
+                          <span className="text-slate-600 dark:text-slate-400">
+                            {row.unit}
+                          </span>
                         )}
                       </td>
-                      <td className="p-4 text-slate-800 dark:text-slate-200">{row.quantity}</td>
-                      <td className="p-4 text-slate-500 dark:text-slate-400">₹{row.draftRate.toFixed(2)}</td>
+                      <td className="p-4 text-slate-800 dark:text-slate-200 font-medium">
+                        {row.quantity}
+                      </td>
+                      <td className="p-4 text-slate-500 dark:text-slate-400">
+                        ₹{row.draftRate.toFixed(2)}
+                      </td>
                       <td className="p-4 font-bold text-emerald-600 dark:text-emerald-400">
-                        {row.officialRate ? `₹${row.officialRate.toFixed(2)}` : "N/A"}
+                        {row.officialRate
+                          ? `₹${row.officialRate.toFixed(2)}`
+                          : "N/A"}
                       </td>
                       <td className="p-4 font-bold text-slate-900 dark:text-slate-100">
                         ₹{row.rectifiedAmount.toLocaleString()}
@@ -322,7 +367,9 @@ export default function App() {
                         {row.status === "NON_SCHEDULE_EXCEPTION" ? (
                           <div className="flex justify-center gap-2">
                             <button
-                              onClick={() => handleExceptionDecision(row.id, "KEEP")}
+                              onClick={() =>
+                                handleExceptionDecision(row.id, "KEEP")
+                              }
                               className={`p-1.5 rounded-lg border transition ${row.userDecision === "KEEP"
                                   ? "bg-emerald-600 text-white border-emerald-500 shadow-sm"
                                   : "border-slate-300 dark:border-slate-700 text-slate-500 dark:text-slate-400 hover:text-emerald-600 dark:hover:text-emerald-400 hover:border-emerald-500"
@@ -332,7 +379,9 @@ export default function App() {
                               <Check className="w-4 h-4" />
                             </button>
                             <button
-                              onClick={() => handleExceptionDecision(row.id, "DISCARD")}
+                              onClick={() =>
+                                handleExceptionDecision(row.id, "DISCARD")
+                              }
                               className={`p-1.5 rounded-lg border transition ${row.userDecision === "DISCARD"
                                   ? "bg-rose-600 text-white border-rose-500 shadow-sm"
                                   : "border-slate-300 dark:border-slate-700 text-slate-500 dark:text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 hover:border-rose-500"
@@ -343,7 +392,9 @@ export default function App() {
                             </button>
                           </div>
                         ) : (
-                          <span className="text-slate-400 dark:text-slate-600 text-xs">—</span>
+                          <span className="text-slate-400 dark:text-slate-600 text-xs">
+                            —
+                          </span>
                         )}
                       </td>
                     </tr>
@@ -352,16 +403,19 @@ export default function App() {
               </table>
             </div>
 
-            <div className="flex justify-between items-center bg-white dark:bg-slate-900 p-6 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm">
+            {/* Export Bar */}
+            <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 bg-white dark:bg-slate-900 p-5 sm:p-6 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm">
               <div>
-                <p className="font-bold text-slate-900 dark:text-white">Ready to Export Official Corrected BOQ</p>
+                <p className="font-bold text-slate-900 dark:text-white">
+                  Ready to Export Official Corrected BOQ
+                </p>
                 <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
                   Generated file retains original audit trails, corrected sums, and schedule markings.
                 </p>
               </div>
               <button
                 disabled={pendingExceptions > 0}
-                className="flex items-center gap-2 bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-200 dark:disabled:bg-slate-800 disabled:text-slate-400 dark:disabled:text-slate-600 text-white px-6 py-3 rounded-xl font-bold transition shadow-lg shadow-emerald-600/20 dark:shadow-emerald-900/30"
+                className="w-full sm:w-auto flex items-center justify-center gap-2 bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-200 dark:disabled:bg-slate-800 disabled:text-slate-400 dark:disabled:text-slate-600 text-white px-6 py-3 rounded-xl font-bold transition shadow-lg shadow-emerald-600/20 dark:shadow-emerald-900/30 text-sm sm:text-base"
               >
                 <Download className="w-5 h-5" />
                 Download Reconciled .xlsx
@@ -372,7 +426,7 @@ export default function App() {
 
       </main>
 
-      {/* Standalone Footer */}
+      {/* Footer */}
       <Footer />
 
     </div>
