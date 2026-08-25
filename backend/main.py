@@ -23,9 +23,6 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# ---------------------------------------------------------
-# Models
-# ---------------------------------------------------------
 class BOQRow(BaseModel):
     id: str
     itemCode: str
@@ -46,9 +43,8 @@ class ExportRequest(BaseModel):
     standard: str
     items: List[BOQRow]
 
-
 # ---------------------------------------------------------
-# Multi-Format Parsers
+# Helpers
 # ---------------------------------------------------------
 def normalize_string(text: Any) -> str:
     if text is None or pd.isna(text):
@@ -76,8 +72,8 @@ def parse_excel(file_bytes: bytes) -> pd.DataFrame:
     header_idx = None
     for idx in range(min(25, len(df))):
         row_str = " ".join([str(val).lower() for val in df.iloc[idx].values if pd.notna(val)])
-        if ("description" in row_str or "item" in row_str or "particular" in row_str) and \
-           ("rate" in row_str or "unit" in row_str or "qty" in row_str or "amount" in row_str):
+        if any(k in row_str for k in ["description", "item", "particular"]) and \
+           any(k in row_str for k in ["rate", "unit", "qty", "amount"]):
             header_idx = idx
             break
     if header_idx is not None:
@@ -88,23 +84,22 @@ def parse_excel(file_bytes: bytes) -> pd.DataFrame:
 def parse_pdf(file_bytes: bytes) -> pd.DataFrame:
     rows = []
     with pdfplumber.open(io.BytesIO(file_bytes)) as pdf:
+        # Fast table extraction
         for page in pdf.pages:
             tables = page.extract_tables()
             for table in tables:
                 for r in table:
-                    if any(r):
-                        rows.append(r)
+                    if r and any(r):
+                        cleaned_row = [re.sub(r"\s+", " ", str(c)).strip() if c else "" for c in r]
+                        rows.append(cleaned_row)
     if not rows:
         return pd.DataFrame()
-    
-    df = pd.DataFrame(rows[1:], columns=rows[0])
-    return df
+    return pd.DataFrame(rows[1:], columns=rows[0])
 
 def parse_image_ocr(file_bytes: bytes) -> pd.DataFrame:
-    image = Image.open(io.BytesIO(file_bytes))
+    image = Image.open(io.BytesIO(file_bytes)).convert("L")  # Grayscale for fast OCR
     raw_text = pytesseract.image_to_string(image)
     
-    # Line-by-line tab/space delimiter parsing
     parsed_lines = []
     for line in raw_text.splitlines():
         line = line.strip()
@@ -118,24 +113,32 @@ def parse_image_ocr(file_bytes: bytes) -> pd.DataFrame:
         return pd.DataFrame(parsed_lines[1:], columns=parsed_lines[0])
     return pd.DataFrame()
 
-def ingest_document_to_df(file_bytes: bytes, filename: str) -> pd.DataFrame:
-    ext = filename.lower().split(".")[-1]
-    
-    if ext in ["xlsx", "xls", "xlsm"]:
-        df = parse_excel(file_bytes)
-    elif ext == "pdf":
-        df = parse_pdf(file_bytes)
-    elif ext in ["jpg", "jpeg", "png", "webp", "bmp"]:
-        df = parse_image_ocr(file_bytes)
-    else:
-        raise HTTPException(status_code=400, detail=f"Unsupported file format: .{ext}")
+def ingest_multiple_files_to_df(files: List[UploadFile], file_bytes_list: List[bytes]) -> pd.DataFrame:
+    all_dfs = []
+    for upload_file, f_bytes in zip(files, file_bytes_list):
+        fname = (upload_file.filename or "").lower()
+        ext = fname.split(".")[-1]
+        
+        if ext in ["xlsx", "xls", "xlsm"]:
+            df = parse_excel(f_bytes)
+        elif ext == "pdf":
+            df = parse_pdf(f_bytes)
+        elif ext in ["jpg", "jpeg", "png", "webp", "bmp"]:
+            df = parse_image_ocr(f_bytes)
+        else:
+            continue
 
-    if df.empty:
-        raise HTTPException(status_code=400, detail=f"Could not extract tabular data from {filename}")
+        if not df.empty:
+            all_dfs.append(df)
+
+    if not all_dfs:
+        raise HTTPException(status_code=400, detail="Could not extract data from the uploaded file(s).")
+
+    combined_df = pd.concat(all_dfs, ignore_index=True)
 
     # Standardize Column Names
     standardized_cols = {}
-    for col in df.columns:
+    for col in combined_df.columns:
         c_str = normalize_string(col)
         if any(k in c_str for k in ["item no", "item code", "code no", "code", "item"]):
             standardized_cols[col] = "item_code"
@@ -150,12 +153,11 @@ def ingest_document_to_df(file_bytes: bytes, filename: str) -> pd.DataFrame:
         elif any(k in c_str for k in ["rate", "official rate", "unit rate"]):
             standardized_cols[col] = "rate"
 
-    df = df.rename(columns=standardized_cols)
-    return df
+    return combined_df.rename(columns=standardized_cols)
 
 
 # ---------------------------------------------------------
-# Audit Matching Logic
+# Reconciliation Engine
 # ---------------------------------------------------------
 def run_multi_pass_audit(draft_df: pd.DataFrame, master_df: pd.DataFrame) -> List[BOQRow]:
     master_by_code: Dict[str, Dict[str, Any]] = {}
@@ -208,12 +210,10 @@ def run_multi_pass_audit(draft_df: pd.DataFrame, master_df: pd.DataFrame) -> Lis
         matched_master = None
         matched_pass = None
 
-        # PASS 1: Exact Item Code Match
         if norm_d_code and norm_d_code in master_by_code:
             matched_master = master_by_code[norm_d_code]
             matched_pass = "PASS_1_CODE_EXACT"
 
-        # PASS 2: Code + Rate Match
         if not matched_master and norm_d_code:
             for m_entry in master_by_code.values():
                 if m_entry["norm_code"] == norm_d_code and abs(m_entry["rate"] - d_rate) < 0.01:
@@ -221,15 +221,13 @@ def run_multi_pass_audit(draft_df: pd.DataFrame, master_df: pd.DataFrame) -> Lis
                     matched_pass = "PASS_2_CODE_RATE_MATCH"
                     break
 
-        # PASS 3: Fuzzy Description Matching
         if not matched_master and len(clean_d_desc) > 8 and master_descriptions:
             best_match = process.extractOne(clean_d_desc, master_descriptions, scorer=fuzz.token_sort_ratio, score_cutoff=75.0)
             if best_match:
                 matched_desc_str, score, _ = best_match
                 matched_master = master_desc_lookup[matched_desc_str]
-                matched_pass = f"PASS_3_FUZZY_DESC ({int(score)}%)"
+                matched_pass = f"PASS_3_FUZZY ({int(score)}%)"
 
-        # PASS 4: Reconciliation / Fallback
         if matched_master:
             official_rate = matched_master["rate"]
             official_unit = matched_master["unit"]
@@ -285,30 +283,30 @@ def run_multi_pass_audit(draft_df: pd.DataFrame, master_df: pd.DataFrame) -> Lis
 
 
 # ---------------------------------------------------------
-# Routes
+# API Endpoints
 # ---------------------------------------------------------
 @app.get("/")
 def root():
-    return {"status": "GovBOQ Multi-Format Engine Active", "supported_formats": ["xlsx", "xls", "pdf", "jpg", "jpeg", "png"]}
+    return {"status": "GovBOQ Active", "multi_file_support": True}
 
 @app.post("/api/v1/audit", response_model=List[BOQRow])
 async def audit_boq_files(
     standard: str = Form(...),
-    master_file: UploadFile = File(...),
-    draft_file: UploadFile = File(...)
+    master_files: List[UploadFile] = File(...),
+    draft_files: List[UploadFile] = File(...)
 ):
     try:
-        master_bytes = await master_file.read()
-        draft_bytes = await draft_file.read()
+        master_bytes_list = [await f.read() for f in master_files]
+        draft_bytes_list = [await f.read() for f in draft_files]
 
-        master_df = ingest_document_to_df(master_bytes, master_file.filename or "")
-        draft_df = ingest_document_to_df(draft_bytes, draft_file.filename or "")
+        master_df = ingest_multiple_files_to_df(master_files, master_bytes_list)
+        draft_df = ingest_multiple_files_to_df(draft_files, draft_bytes_list)
 
         return run_multi_pass_audit(draft_df, master_df)
     except HTTPException:
         raise
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Processing error: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Audit processing failed: {str(e)}")
 
 @app.post("/api/v1/export")
 async def export_reconciled_boq(payload: ExportRequest):
