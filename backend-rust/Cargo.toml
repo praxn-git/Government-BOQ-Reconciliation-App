@@ -1,0 +1,19 @@
+[package]
+name = "backend-rust"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+axum = { version = "0.7", features = ["multipart"] }
+tokio = { version = "1.0", features = ["full"] }
+tower-http = { version = "0.5", features = ["cors"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+calamine = "0.24"
+strsim = "0.11"
+rayon = "1.8"
+rust_xlsxwriter = "0.64"
+pdf-extract = "0.7"
+image = "0.24"
+rusty-tesseract = "1.1"
+regex = "1.10"

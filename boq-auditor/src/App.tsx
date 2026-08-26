@@ -37,7 +37,7 @@ interface BOQRow {
   userDecision?: "KEEP" | "DISCARD";
 }
 
-const API_BASE_URL = "http://localhost:8000";
+const API_BASE_URL = "http://127.0.0.1:8000";
 
 export default function App() {
   const [standard, setStandard] = useState<StandardType>("central");
@@ -70,7 +70,7 @@ export default function App() {
 
   const handleRunAudit = async () => {
     if (masterFiles.length === 0 || draftFiles.length === 0) {
-      alert("Please upload at least one Master SOR file and one Draft Estimate file/image.");
+      alert("Please select both Master SOR/BOQ file(s) and Draft Estimate file(s)/image(s).");
       return;
     }
 
@@ -78,12 +78,12 @@ export default function App() {
     try {
       const formData = new FormData();
       formData.append("standard", standard);
-      
+
       masterFiles.forEach((file) => {
-        formData.append("master_files", file);
+        formData.append("master_file", file);
       });
       draftFiles.forEach((file) => {
-        formData.append("draft_files", file);
+        formData.append("draft_file", file);
       });
 
       const response = await fetch(`${API_BASE_URL}/api/v1/audit`, {
@@ -92,14 +92,14 @@ export default function App() {
       });
 
       if (!response.ok) {
-        const errorData = await response.json();
-        throw new Error(errorData.detail || "Audit execution failed");
+        const errorText = await response.text();
+        throw new Error(`Server returned ${response.status}: ${errorText}`);
       }
 
       const data: BOQRow[] = await response.json();
       setResults(data);
     } catch (err: any) {
-      alert(`Error: ${err.message}`);
+      alert(`Audit Execution Failed: ${err.message}`);
     } finally {
       setIsProcessing(false);
     }
@@ -185,8 +185,8 @@ export default function App() {
 
   const totalRectifiedValue = results
     ? results
-        .filter((row) => row.status !== "NON_SCHEDULE_EXCEPTION" || row.userDecision === "KEEP")
-        .reduce((acc, row) => acc + row.rectifiedAmount, 0)
+      .filter((row) => row.status !== "NON_SCHEDULE_EXCEPTION" || row.userDecision === "KEEP")
+      .reduce((acc, row) => acc + row.rectifiedAmount, 0)
     : 0;
 
   const pendingExceptions =
@@ -204,7 +204,7 @@ export default function App() {
       />
 
       <main className="flex-1 max-w-7xl w-full mx-auto p-4 sm:p-6 md:p-8 space-y-6 sm:space-y-8">
-        {/* Upload Panels with Multi-file selection */}
+        {/* Upload Panels (Supports PDF, JPG, JPEG, PNG, WEBP, XLSX, XLS) */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-6">
           {/* Master File Upload */}
           <div className="border-2 border-dashed border-slate-300 dark:border-slate-800 hover:border-blue-500 bg-white dark:bg-slate-900/40 rounded-2xl p-5 sm:p-6 text-center transition shadow-sm">
@@ -222,12 +222,15 @@ export default function App() {
                 Upload Official Master SOR / BOQ
               </span>
               <span className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                Select one or multiple (.xlsx, .pdf, .jpg, .png)
+                Accepts .xlsx, .pdf, or scanned .jpg / .png (Multiple files allowed)
               </span>
               {masterFiles.length > 0 && (
                 <div className="mt-3 flex flex-wrap gap-1.5 justify-center max-w-full">
                   {masterFiles.map((f, i) => (
-                    <span key={i} className="px-2.5 py-1 bg-blue-100 dark:bg-blue-500/20 text-blue-700 dark:text-blue-300 text-xs rounded-full border border-blue-200 dark:border-blue-500/30 truncate max-w-[200px]">
+                    <span
+                      key={i}
+                      className="px-2.5 py-1 bg-blue-100 dark:bg-blue-500/20 text-blue-700 dark:text-blue-300 text-xs rounded-full border border-blue-200 dark:border-blue-500/30 truncate max-w-[200px]"
+                    >
                       {f.name}
                     </span>
                   ))}
@@ -249,15 +252,18 @@ export default function App() {
             <label htmlFor="draft-upload" className="cursor-pointer flex flex-col items-center">
               <Upload className="w-8 h-8 sm:w-9 sm:h-9 text-amber-600 dark:text-amber-400 mb-2" />
               <span className="font-semibold text-sm sm:text-base text-slate-900 dark:text-white">
-                Upload Draft Estimate (Multiple Photos/Files Allowed)
+                Upload Draft Estimate / Field Measurements
               </span>
               <span className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                Hold Ctrl / Shift to select multiple photos or PDFs
+                Accepts .xlsx, .pdf, or multiple scanned photos (.jpg, .png)
               </span>
               {draftFiles.length > 0 && (
                 <div className="mt-3 flex flex-wrap gap-1.5 justify-center max-w-full">
                   {draftFiles.map((f, i) => (
-                    <span key={i} className="px-2.5 py-1 bg-amber-100 dark:bg-amber-500/20 text-amber-700 dark:text-amber-300 text-xs rounded-full border border-amber-200 dark:border-amber-500/30 truncate max-w-[200px]">
+                    <span
+                      key={i}
+                      className="px-2.5 py-1 bg-amber-100 dark:bg-amber-500/20 text-amber-700 dark:text-amber-300 text-xs rounded-full border border-amber-200 dark:border-amber-500/30 truncate max-w-[200px]"
+                    >
                       {f.name}
                     </span>
                   ))}
@@ -277,7 +283,7 @@ export default function App() {
             {isProcessing ? (
               <>
                 <RefreshCw className="w-5 h-5 animate-spin" />
-                Auditing Files via Python...
+                Auditing Files...
               </>
             ) : (
               <>
@@ -313,11 +319,10 @@ export default function App() {
                   Non-Schedule Exceptions
                 </span>
                 <p
-                  className={`text-xl sm:text-2xl font-bold mt-1 ${
-                    pendingExceptions > 0
-                      ? "text-amber-600 dark:text-amber-400"
-                      : "text-slate-400"
-                  }`}
+                  className={`text-xl sm:text-2xl font-bold mt-1 ${pendingExceptions > 0
+                    ? "text-amber-600 dark:text-amber-400"
+                    : "text-slate-400"
+                    }`}
                 >
                   {pendingExceptions} Pending Review
                 </p>
@@ -358,11 +363,10 @@ export default function App() {
                     return (
                       <tr
                         key={row.id}
-                        className={`hover:bg-slate-50 dark:hover:bg-slate-800/40 transition ${
-                          row.userDecision === "DISCARD"
-                            ? "opacity-40 line-through"
-                            : ""
-                        }`}
+                        className={`hover:bg-slate-50 dark:hover:bg-slate-800/40 transition ${row.userDecision === "DISCARD"
+                          ? "opacity-40 line-through"
+                          : ""
+                          }`}
                       >
                         <td className="p-4 font-mono text-xs text-blue-600 dark:text-blue-400 font-bold whitespace-nowrap">
                           {isEditing ? (
@@ -489,11 +493,10 @@ export default function App() {
                           <div className="flex justify-center items-center gap-1.5">
                             <button
                               onClick={() => setEditingRowId(isEditing ? null : row.id)}
-                              className={`p-1.5 rounded-lg border transition ${
-                                isEditing
-                                  ? "bg-blue-600 text-white border-blue-500"
-                                  : "border-slate-300 dark:border-slate-700 text-slate-500 hover:border-blue-500"
-                              }`}
+                              className={`p-1.5 rounded-lg border transition ${isEditing
+                                ? "bg-blue-600 text-white border-blue-500"
+                                : "border-slate-300 dark:border-slate-700 text-slate-500 hover:border-blue-500"
+                                }`}
                               title={isEditing ? "Done Editing" : "Edit Row"}
                             >
                               <Edit2 className="w-3.5 h-3.5" />
@@ -503,22 +506,20 @@ export default function App() {
                               <>
                                 <button
                                   onClick={() => handleExceptionDecision(row.id, "KEEP")}
-                                  className={`p-1.5 rounded-lg border transition ${
-                                    row.userDecision === "KEEP"
-                                      ? "bg-emerald-600 text-white border-emerald-500 shadow-sm"
-                                      : "border-slate-300 dark:border-slate-700 text-slate-500 hover:text-emerald-600 hover:border-emerald-500"
-                                  }`}
+                                  className={`p-1.5 rounded-lg border transition ${row.userDecision === "KEEP"
+                                    ? "bg-emerald-600 text-white border-emerald-500 shadow-sm"
+                                    : "border-slate-300 dark:border-slate-700 text-slate-500 hover:text-emerald-600 hover:border-emerald-500"
+                                    }`}
                                   title="Keep in Final BOQ"
                                 >
                                   <Check className="w-3.5 h-3.5" />
                                 </button>
                                 <button
                                   onClick={() => handleExceptionDecision(row.id, "DISCARD")}
-                                  className={`p-1.5 rounded-lg border transition ${
-                                    row.userDecision === "DISCARD"
-                                      ? "bg-rose-600 text-white border-rose-500 shadow-sm"
-                                      : "border-slate-300 dark:border-slate-700 text-slate-500 hover:text-rose-600 hover:border-rose-500"
-                                  }`}
+                                  className={`p-1.5 rounded-lg border transition ${row.userDecision === "DISCARD"
+                                    ? "bg-rose-600 text-white border-rose-500 shadow-sm"
+                                    : "border-slate-300 dark:border-slate-700 text-slate-500 hover:text-rose-600 hover:border-rose-500"
+                                    }`}
                                   title="Discard from BOQ"
                                 >
                                   <Trash2 className="w-3.5 h-3.5" />
