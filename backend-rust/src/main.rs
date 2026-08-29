@@ -316,7 +316,7 @@ fn extract_draft_entries(raw_rows: &[Vec<String>]) -> Vec<DraftEntry> {
     let code_regex = Regex::new(r"^(SH-)?\d+(\.\d+)+[A-Za-z]?(\.\d+)?").unwrap();
     let unit_regex = Regex::new(r"(?i)\b(cum|cu\.m|sqm|sq\.m|metre|meter|rmt|mtr|kg|nos|each|tonne|mt|quintal|qtl|job|hour|day|pair|set|litre)\b").unwrap();
 
-    for (idx, row) in raw_rows.iter().enumerate() {
+    for (_idx, row) in raw_rows.iter().enumerate() {
         if row.is_empty() {
             continue;
         }
@@ -651,46 +651,171 @@ async fn audit_handler(
 async fn export_handler(Json(payload): Json<ExportPayload>) -> Response {
     let mut workbook = Workbook::new();
     let worksheet = workbook.add_worksheet();
+    let _ = worksheet.set_name("BoQ1");
 
-    let header_format = Format::new()
+    // -------------------------------------------------------------
+    // Cell Formats matching official NIC/CPWD BoQ templates
+    // -------------------------------------------------------------
+    let title_fmt = Format::new().set_bold().set_font_size(11);
+
+    let notice_fmt = Format::new()
         .set_bold()
+        .set_font_size(9)
+        .set_font_color(Color::RGB(0xB91C1C)) // Red warning text (single 0xRRGGBB literal)
+        .set_text_wrap();
+
+    let col_type_fmt = Format::new()
+        .set_bold()
+        .set_font_size(9)
+        .set_align(FormatAlign::Center)
+        .set_background_color(Color::RGB(0xE2E8F0));
+
+    let header_fmt = Format::new()
+        .set_bold()
+        .set_font_size(10)
+        .set_align(FormatAlign::Center)
+        .set_align(FormatAlign::VerticalCenter)
+        .set_background_color(Color::RGB(0x0284C7)) // Cyan/Blue government header
         .set_font_color(Color::White)
-        .set_background_color(Color::RGB(0x1E3A8A));
+        .set_border(FormatBorder::Thin)
+        .set_text_wrap();
+
+    let num_index_fmt = Format::new()
+        .set_bold()
+        .set_font_size(9)
+        .set_align(FormatAlign::Center)
+        .set_background_color(Color::RGB(0xBAE6FD))
+        .set_border(FormatBorder::Thin);
+
+    let cell_fmt = Format::new()
+        .set_font_size(10)
+        .set_border(FormatBorder::Thin)
+        .set_align(FormatAlign::VerticalCenter);
+
+    let center_fmt = Format::new()
+        .set_font_size(10)
+        .set_align(FormatAlign::Center)
+        .set_align(FormatAlign::VerticalCenter)
+        .set_border(FormatBorder::Thin);
+
+    let currency_fmt = Format::new()
+        .set_font_size(10)
+        .set_num_format("₹#,##0.00")
+        .set_align(FormatAlign::Right)
+        .set_align(FormatAlign::VerticalCenter)
+        .set_border(FormatBorder::Thin);
+
+    let total_header_fmt = Format::new()
+        .set_bold()
+        .set_font_size(10)
+        .set_background_color(Color::RGB(0xF1F5F9))
+        .set_border(FormatBorder::Thin);
+
+    let total_val_fmt = Format::new()
+        .set_bold()
+        .set_font_size(10)
+        .set_num_format("₹#,##0.00")
+        .set_background_color(Color::RGB(0xFEF3C7)) // Soft gold highlight
+        .set_border(FormatBorder::Thin);
+
+    // -------------------------------------------------------------
+    // 1. Administrative Header Block (Rows 0 - 8)
+    // -------------------------------------------------------------
+    let _ = worksheet.write_with_format(0, 0, "Percentage BoQ", &title_fmt);
+    let _ = worksheet.write_with_format(
+        1,
+        0,
+        "Tender Inviting Authority: Executive Engineer, PWD / CPWD Division",
+        &title_fmt,
+    );
+    let _ = worksheet.write_with_format(
+        2,
+        0,
+        "Name of Work: Reconciled Estimate & Rate Schedule Audit Verification",
+        &title_fmt,
+    );
+    let _ = worksheet.write_with_format(3, 0, "Contract No: BOQ-AUDIT-RECONCILED/2026", &title_fmt);
+    let _ = worksheet.write_with_format(5, 0, "Bidder Name / Agency :", &title_fmt);
+
+    let _ = worksheet.write_with_format(
+        7,
+        0,
+        "PRICE SCHEDULE\n(Official Government Reconciled Schedule of Rates. Verify item codes and unit measurements against official master SOR)",
+        &notice_fmt,
+    );
+
+    // -------------------------------------------------------------
+    // 2. Data Type Markers & Table Headers (Rows 9 - 11)
+    // -------------------------------------------------------------
+    let _ = worksheet.write_with_format(9, 0, "NUMBER #", &col_type_fmt);
+    let _ = worksheet.write_with_format(9, 1, "TEXT #", &col_type_fmt);
+    let _ = worksheet.write_with_format(9, 2, "TEXT #", &col_type_fmt);
+    let _ = worksheet.write_with_format(9, 3, "NUMBER #", &col_type_fmt);
+    let _ = worksheet.write_with_format(9, 4, "TEXT #", &col_type_fmt);
+    let _ = worksheet.write_with_format(9, 5, "NUMBER", &col_type_fmt);
+    let _ = worksheet.write_with_format(9, 6, "NUMBER #", &col_type_fmt);
+    let _ = worksheet.write_with_format(9, 7, "TEXT #", &col_type_fmt);
 
     let headers = [
-        "Item Code",
-        "Page No",
-        "Description",
-        "Unit",
-        "Master Unit",
+        "Sl.\nNo.",
+        "Item Description",
+        "Item Code / Make",
         "Quantity",
-        "Draft Rate",
-        "Official Rate",
-        "Draft Total",
-        "Rectified Total",
-        "Audit Status",
-        "Pass Rule",
+        "Units",
+        "Estimated Rate (₹)",
+        "TOTAL AMOUNT (₹)",
+        "Audit Verification Status",
     ];
 
     for (col, h) in headers.iter().enumerate() {
-        let _ = worksheet.write_with_format(0, col as u16, *h, &header_format);
+        let _ = worksheet.write_with_format(10, col as u16, *h, &header_fmt);
+        let _ = worksheet.write_with_format(11, col as u16, (col + 1) as u32, &num_index_fmt);
     }
 
-    for (r, item) in payload.items.iter().enumerate() {
-        let row = (r + 1) as u32;
-        let _ = worksheet.write(row, 0, &item.item_code);
-        let _ = worksheet.write(row, 1, &item.page_no);
-        let _ = worksheet.write(row, 2, &item.description);
-        let _ = worksheet.write(row, 3, &item.unit);
-        let _ = worksheet.write(row, 4, item.master_unit.as_deref().unwrap_or("—"));
-        let _ = worksheet.write(row, 5, item.quantity);
-        let _ = worksheet.write(row, 6, item.draft_rate);
-        let _ = worksheet.write(row, 7, item.official_rate.unwrap_or(item.draft_rate));
-        let _ = worksheet.write(row, 8, item.draft_amount);
-        let _ = worksheet.write(row, 9, item.rectified_amount);
-        let _ = worksheet.write(row, 10, &item.status);
-        let _ = worksheet.write(row, 11, item.match_pass.as_deref().unwrap_or(""));
+    // Set column widths for readability
+    let _ = worksheet.set_column_width(0, 8);
+    let _ = worksheet.set_column_width(1, 55);
+    let _ = worksheet.set_column_width(2, 18);
+    let _ = worksheet.set_column_width(3, 14);
+    let _ = worksheet.set_column_width(4, 12);
+    let _ = worksheet.set_column_width(5, 18);
+    let _ = worksheet.set_column_width(6, 20);
+    let _ = worksheet.set_column_width(7, 24);
+
+    // -------------------------------------------------------------
+    // 3. Line Items (Starting Row 12)
+    // -------------------------------------------------------------
+    let mut current_row: u32 = 12;
+    let mut total_audited_sum: f64 = 0.0;
+
+    for (idx, item) in payload.items.iter().enumerate() {
+        let applicable_rate = item.official_rate.unwrap_or(item.draft_rate);
+        let total_amount = (item.quantity * applicable_rate * 100.0).round() / 100.0;
+        total_audited_sum += total_amount;
+
+        let _ = worksheet.write_with_format(current_row, 0, (idx + 1) as u32, &center_fmt);
+        let _ = worksheet.write_with_format(current_row, 1, &item.description, &cell_fmt);
+        let _ = worksheet.write_with_format(current_row, 2, &item.item_code, &center_fmt);
+        let _ = worksheet.write_with_format(current_row, 3, item.quantity, &center_fmt);
+        let _ = worksheet.write_with_format(current_row, 4, &item.unit, &center_fmt);
+        let _ = worksheet.write_with_format(current_row, 5, applicable_rate, &currency_fmt);
+        let _ = worksheet.write_with_format(current_row, 6, total_amount, &currency_fmt);
+        let _ = worksheet.write_with_format(current_row, 7, &item.status, &center_fmt);
+
+        current_row += 1;
     }
+
+    // -------------------------------------------------------------
+    // 4. Totals & Word Value Footer
+    // -------------------------------------------------------------
+    let _ = worksheet.write_with_format(current_row, 0, "Total in Figures", &total_header_fmt);
+    let _ = worksheet.write_with_format(current_row, 1, "", &total_header_fmt);
+    let _ = worksheet.write_with_format(current_row, 2, "", &total_header_fmt);
+    let _ = worksheet.write_with_format(current_row, 3, "", &total_header_fmt);
+    let _ = worksheet.write_with_format(current_row, 4, "", &total_header_fmt);
+    let _ = worksheet.write_with_format(current_row, 5, "", &total_header_fmt);
+    let _ = worksheet.write_with_format(current_row, 6, total_audited_sum, &total_val_fmt);
+    let _ = worksheet.write_with_format(current_row, 7, "AUDIT COMPLETE", &total_header_fmt);
 
     let buffer = workbook.save_to_buffer().unwrap_or_default();
 
