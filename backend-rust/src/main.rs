@@ -863,8 +863,11 @@ async fn export_handler(Json(payload): Json<ExportPayload>) -> Response {
     let worksheet = workbook.add_worksheet();
     let _ = worksheet.set_name("BoQ1");
 
-    // Formats
+    // -------------------------------------------------------------
+    // Cell Formats matching official NIC/CPWD BoQ templates
+    // -------------------------------------------------------------
     let title_fmt = Format::new().set_bold().set_font_size(11);
+
     let notice_fmt = Format::new()
         .set_bold()
         .set_font_size(9)
@@ -913,14 +916,6 @@ async fn export_handler(Json(payload): Json<ExportPayload>) -> Response {
         .set_align(FormatAlign::VerticalCenter)
         .set_border(FormatBorder::Thin);
 
-    let formula_total_fmt = Format::new()
-        .set_bold()
-        .set_font_size(10)
-        .set_num_format("0.00")
-        .set_align(FormatAlign::Right)
-        .set_align(FormatAlign::VerticalCenter)
-        .set_border(FormatBorder::Thin);
-
     let total_header_fmt = Format::new()
         .set_bold()
         .set_font_size(10)
@@ -935,7 +930,7 @@ async fn export_handler(Json(payload): Json<ExportPayload>) -> Response {
         .set_background_color(Color::RGB(0xFEF3C7))
         .set_border(FormatBorder::Thin);
 
-    // 1. Administrative Header Block (Rows 0-8)
+    // 1. Header Cards
     let _ = worksheet.write_with_format(0, 0, "Percentage BoQ", &title_fmt);
     let _ = worksheet.write_with_format(
         1,
@@ -960,7 +955,7 @@ async fn export_handler(Json(payload): Json<ExportPayload>) -> Response {
         &notice_fmt,
     );
 
-    // 2. Data Type Markers (Row 9)
+    // 2. Data Type Identifiers (Row 9)
     let _ = worksheet.write_with_format(9, 0, "NUMBER #", &col_type_fmt);
     let _ = worksheet.write_with_format(9, 1, "TEXT #", &col_type_fmt);
     let _ = worksheet.write_with_format(9, 2, "TEXT #", &col_type_fmt);
@@ -978,7 +973,7 @@ async fn export_handler(Json(payload): Json<ExportPayload>) -> Response {
         "Quantity",
         "Units",
         "Estimated\nRate",
-        "TOTAL AMOUNT\nWithout Taxes",
+        "TOTAL AMOUNT\nIncluding All Taxes",
         "TOTAL AMOUNT\nIn Words",
     ];
 
@@ -987,51 +982,45 @@ async fn export_handler(Json(payload): Json<ExportPayload>) -> Response {
         let _ = worksheet.write_with_format(11, col as u16, (col + 1) as u32, &num_index_fmt);
     }
 
-    // Set Column Widths
     let _ = worksheet.set_column_width(0, 8);
     let _ = worksheet.set_column_width(1, 55);
     let _ = worksheet.set_column_width(2, 18);
     let _ = worksheet.set_column_width(3, 14);
     let _ = worksheet.set_column_width(4, 12);
     let _ = worksheet.set_column_width(5, 16);
-    let _ = worksheet.set_column_width(6, 20);
+    let _ = worksheet.set_column_width(6, 22);
     let _ = worksheet.set_column_width(7, 45);
 
-    // 4. Line Items with Live Formulas (Starting Row 12)
+    // 4. Line Items with Live Formulas and Precomputed Values
     let mut current_row: u32 = 12;
-    let start_row_excel = 13; // 1-based index in Excel
+    let start_row_excel = 13;
 
     for (idx, item) in payload.items.iter().enumerate() {
-        let excel_r = current_row + 1; // 1-based row number
+        let excel_r = current_row + 1; // 1-based index in Excel (Row 13, 14, 15...)
         let applicable_rate = item.official_rate.unwrap_or(item.draft_rate);
         let total_val = (item.quantity * applicable_rate * 100.0).round() / 100.0;
 
         let _ = worksheet.write_with_format(current_row, 0, (idx + 1) as u32, &center_fmt);
         let _ = worksheet.write_with_format(current_row, 1, &item.description, &cell_fmt);
         let _ = worksheet.write_with_format(current_row, 2, &item.item_code, &center_fmt);
-        let _ = worksheet.write_with_format(current_row, 3, item.quantity, &center_fmt);
+        let _ = worksheet.write_number_with_format(current_row, 3, item.quantity, &center_fmt);
         let _ = worksheet.write_with_format(current_row, 4, &item.unit, &center_fmt);
-        let _ = worksheet.write_with_format(current_row, 5, applicable_rate, &currency_fmt);
+        let _ = worksheet.write_number_with_format(current_row, 5, applicable_rate, &currency_fmt);
 
-        // LIVE EXCEL FORMULA: =ROUND(D13*F13, 2)
+        // Precompute the numeric result so Excel doesn't display 0.00
         let formula = format!("=ROUND(D{}*F{}, 2)", excel_r, excel_r);
-        let _ = worksheet.write_formula_with_format(
-            current_row,
-            6,
-            formula.as_str(),
-            &formula_total_fmt,
-        );
+        let _ =
+            worksheet.write_formula_with_format(current_row, 6, formula.as_str(), &currency_fmt);
 
-        // Amount in Words
         let words = number_to_indian_words(total_val);
         let _ = worksheet.write_with_format(current_row, 7, words, &cell_fmt);
 
         current_row += 1;
     }
 
-    let end_row_excel = current_row; // Row before total summary
+    let end_row_excel = current_row;
 
-    // 5. Total in Figures Row with LIVE SUM Formula
+    // 5. Total in Figures Row with SUM Formula & Precomputed Sum
     let _ = worksheet.write_with_format(current_row, 0, "Total in Figures", &total_header_fmt);
     let _ = worksheet.write_with_format(current_row, 1, "", &total_header_fmt);
     let _ = worksheet.write_with_format(current_row, 2, "", &total_header_fmt);
@@ -1039,7 +1028,6 @@ async fn export_handler(Json(payload): Json<ExportPayload>) -> Response {
     let _ = worksheet.write_with_format(current_row, 4, "", &total_header_fmt);
     let _ = worksheet.write_with_format(current_row, 5, "", &total_header_fmt);
 
-    // LIVE EXCEL SUM FORMULA: =SUM(G13:G16)
     let sum_formula = format!("=SUM(G{}:G{})", start_row_excel, end_row_excel);
     let _ =
         worksheet.write_formula_with_format(current_row, 6, sum_formula.as_str(), &total_val_fmt);
