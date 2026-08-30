@@ -21,9 +21,10 @@ use tower_http::cors::CorsLayer;
 pub struct BOQRow {
     pub id: String,
     pub item_code: String,
-    pub page_no: String,
+    pub page_no: Option<String>,
     pub description: String,
     pub unit: String,
+    pub draft_unit: Option<String>,
     pub master_unit: Option<String>,
     pub quantity: f64,
     pub draft_rate: f64,
@@ -120,7 +121,6 @@ fn parse_excel(bytes: &[u8]) -> Vec<Vec<String>> {
 fn parse_full_dsr_pdf_safe(bytes: &[u8]) -> Vec<MasterEntry> {
     println!("📄 [PDF] Extracting text across full DSR document using poppler core...");
 
-    // Write incoming PDF to a temporary file in /tmp
     let temp_pdf_path = format!(
         "/tmp/dsr_master_{}.pdf",
         std::time::SystemTime::now()
@@ -134,11 +134,10 @@ fn parse_full_dsr_pdf_safe(bytes: &[u8]) -> Vec<MasterEntry> {
         return Vec::new();
     }
 
-    // Call native Linux pdftotext (ultra-fast, zero crash on DeviceN/CMYK)
     let output = Command::new("pdftotext")
         .arg("-layout")
         .arg(&temp_pdf_path)
-        .arg("-") // Stream to stdout
+        .arg("-")
         .output();
 
     let _ = std::fs::remove_file(&temp_pdf_path);
@@ -247,7 +246,6 @@ fn parse_image_ocr_safe(bytes: &[u8], file_name: &str) -> Vec<Vec<String>> {
         .unwrap_or_default()
         .as_nanos();
 
-    // Preserve true format or fallback to jpg
     let ext = if file_name.to_lowercase().ends_with(".png") {
         "png"
     } else {
@@ -255,7 +253,6 @@ fn parse_image_ocr_safe(bytes: &[u8], file_name: &str) -> Vec<Vec<String>> {
     };
     let temp_img_path = format!("/tmp/boq_img_{}.{}", timestamp, ext);
 
-    // Decode and optimize image for OCR (Grayscale + Dynamic Contrast)
     if let Ok(img) = image::load_from_memory(bytes) {
         let (w, h) = (img.width(), img.height());
         let processed = if w > 2400 || h > 2400 {
@@ -274,7 +271,6 @@ fn parse_image_ocr_safe(bytes: &[u8], file_name: &str) -> Vec<Vec<String>> {
         let _ = std::fs::write(&temp_img_path, bytes);
     }
 
-    // Run Tesseract directly to STDOUT (PSM 6: Assume a single uniform block of text)
     let output = Command::new("tesseract")
         .arg(&temp_img_path)
         .arg("stdout")
@@ -302,7 +298,6 @@ fn parse_image_ocr_safe(bytes: &[u8], file_name: &str) -> Vec<Vec<String>> {
         }
     };
 
-    // Fallback: If PSM 6 returned nothing, try PSM 3 (Fully Automatic Page Segmentation)
     if raw_text.trim().is_empty() {
         println!("🔄 [OCR] Retrying with PSM 3 (Automatic Page Layout)...");
         if let Ok(out) = Command::new("tesseract")
@@ -327,7 +322,6 @@ fn parse_image_ocr_safe(bytes: &[u8], file_name: &str) -> Vec<Vec<String>> {
     let mut rows = Vec::new();
     for line in raw_text.lines() {
         let trimmed = line.trim();
-        // Ignore headers, noise, or pure punctuation lines
         if trimmed.len() >= 3 && trimmed.chars().any(|c| c.is_alphanumeric()) {
             rows.push(vec![trimmed.to_string()]);
         }
@@ -343,7 +337,6 @@ fn extract_draft_entries(raw_rows: &[Vec<String>]) -> Vec<DraftEntry> {
     let code_regex = Regex::new(r"(?i)^(SH-)?\d{1,2}\.\d+(\.\d+)*[A-Za-z]?").unwrap();
     let unit_regex = Regex::new(r"(?i)\b(cum|cu\.m|sqm|sq\.m|%sqm|%sq\.m|metre|meter|rmt|mtr|kg|nos|each|tonne|mt|quintal|qtl|job|hour|day|pair|set|litre)\b").unwrap();
 
-    // Identifies measurement formulas like "5.900 x 3.450 = 20.36" or "1 x 51500 x 0.595"
     let math_dimension_regex =
         Regex::new(r"(?i)(\d+(\.\d+)?\s*[x*×]\s*\d+(\.\d+)?)|(=\s*\d+)|(\b\d+\s*-\s*\d+\b)")
             .unwrap();
@@ -416,7 +409,7 @@ fn extract_draft_entries(raw_rows: &[Vec<String>]) -> Vec<DraftEntry> {
             || lower.starts_with("p-")
             || lower.starts_with("::")
             || lower.starts_with("---")
-            || lower.starts_with("(") && lower.ends_with(")")
+            || (lower.starts_with('(') && lower.ends_with(')'))
         {
             continue;
         }
@@ -440,7 +433,6 @@ fn extract_draft_entries(raw_rows: &[Vec<String>]) -> Vec<DraftEntry> {
         let letter_count = cleaned_desc.chars().filter(|c| c.is_alphabetic()).count();
         let total_chars = cleaned_desc.chars().count();
 
-        // If more than 35% of the string is random symbols/numbers, it's OCR garbage
         if total_chars > 0
             && (letter_count as f64 / total_chars as f64) < 0.65
             && item_code.is_empty()
@@ -516,8 +508,6 @@ fn extract_master_entries(raw_rows: &[Vec<String>]) -> Vec<MasterEntry> {
             continue;
         }
 
-        // Try standard layout: col 0: code, col 1: desc, col 2: unit, col 3: rate
-        // Or inspect tokens if columns are shifted
         let mut code = String::new();
         let mut desc = String::new();
         let mut unit = "nos".to_string();
@@ -564,6 +554,7 @@ fn extract_master_entries(raw_rows: &[Vec<String>]) -> Vec<MasterEntry> {
     println!("✅ [Master] Loaded {} master schedule items", entries.len());
     entries
 }
+
 fn run_parallel_reconciliation(
     draft_entries: Vec<DraftEntry>,
     master_entries: &[MasterEntry],
@@ -574,7 +565,6 @@ fn run_parallel_reconciliation(
         master_entries.len()
     );
 
-    // Build fast lookup table for exact code matches
     let mut master_map: HashMap<String, &MasterEntry> = HashMap::new();
     for entry in master_entries {
         if !entry.norm_code.is_empty() {
@@ -620,35 +610,46 @@ fn run_parallel_reconciliation(
 
             // Construct Final Reconciled Row
             if let Some(m) = matched_master {
-                let unit_mismatch = draft.norm_unit != m.norm_unit;
-                let rate_rectified = (m.rate - draft.draft_rate).abs() > 0.01;
+                let had_unit_diff = draft.norm_unit != m.norm_unit;
+                let had_rate_diff = (m.rate - draft.draft_rate).abs() > 0.01;
 
-                let status = if unit_mismatch {
-                    "UNIT_MISMATCH".to_string()
-                } else if rate_rectified {
+                let status = if had_unit_diff && had_rate_diff {
+                    "RATE_AND_UNIT_RECTIFIED".to_string()
+                } else if had_unit_diff {
+                    "UNIT_RECTIFIED".to_string()
+                } else if had_rate_diff {
                     "RATE_RECTIFIED".to_string()
                 } else {
                     "VERIFIED".to_string()
                 };
 
-                let rectified_amt = (draft.quantity * m.rate * 100.0).round() / 100.0;
+                let official_rate = m.rate;
+                let rectified_amt = (draft.quantity * official_rate * 100.0).round() / 100.0;
 
                 BOQRow {
                     id: draft.id,
                     item_code: m.item_code.clone(),
-                    page_no: m.page_no.clone(),
-                    // Crucial: Use official master description to replace OCR gibberish
+                    page_no: Some(m.page_no.clone()),
                     description: m.description.clone(),
-                    unit: draft.unit,
+                    unit: m.unit.clone(), // Automatically adopts the official Master SOR unit
+                    draft_unit: if had_unit_diff {
+                        Some(draft.unit.clone())
+                    } else {
+                        None
+                    },
                     master_unit: Some(m.unit.clone()),
                     quantity: draft.quantity,
                     draft_rate: draft.draft_rate,
-                    official_rate: Some(m.rate),
+                    official_rate: Some(official_rate),
                     draft_amount: draft.draft_amount,
                     rectified_amount: rectified_amt,
                     status: status.clone(),
                     match_pass: Some(matched_pass),
-                    user_decision: if status == "VERIFIED" {
+                    user_decision: if status == "VERIFIED"
+                        || status == "UNIT_RECTIFIED"
+                        || status == "RATE_RECTIFIED"
+                        || status == "RATE_AND_UNIT_RECTIFIED"
+                    {
                         Some("KEEP".into())
                     } else {
                         None
@@ -659,17 +660,18 @@ fn run_parallel_reconciliation(
                 BOQRow {
                     id: draft.id,
                     item_code: if draft.item_code.is_empty() {
-                        "NS-ITEM".into()
+                        "ITEM-01".into()
                     } else {
                         draft.item_code
                     },
-                    page_no: "N/A".into(),
+                    page_no: Some("N/A".into()),
                     description: if draft.description.is_empty() {
                         "Non-Schedule Line Item".into()
                     } else {
                         draft.description
                     },
                     unit: draft.unit,
+                    draft_unit: None,
                     master_unit: None,
                     quantity: draft.quantity,
                     draft_rate: draft.draft_rate,
@@ -739,7 +741,6 @@ async fn audit_handler(
                 println!("📘 Loaded {} draft items from PDF", draft_items.len());
                 draft_raw.extend(draft_items);
             } else {
-                // WhatsApp / Scanned Camera Image (.jpg, .jpeg, .png, .webp)
                 let rows = parse_image_ocr_safe(&data, &file_name);
                 println!("🖼️ OCR raw lines found: {}", rows.len());
                 let items = extract_draft_entries(&rows);
@@ -762,7 +763,10 @@ async fn audit_handler(
         ));
     }
     if draft_raw.is_empty() {
-        return Err((StatusCode::BAD_REQUEST, "Draft images/files returned 0 items. Please ensure Tesseract is installed and the image contains readable text.".to_string()));
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "Draft images/files returned 0 items. Please ensure Tesseract is installed and the image contains readable text.".to_string(),
+        ));
     }
 
     let reconciled = run_parallel_reconciliation(draft_raw, &master_raw);
@@ -863,6 +867,16 @@ async fn export_handler(Json(payload): Json<ExportPayload>) -> Response {
     let worksheet = workbook.add_worksheet();
     let _ = worksheet.set_name("BoQ1");
 
+    // -------------------------------------------------------------
+    // Official A4 Print & Page Fit Configuration
+    // -------------------------------------------------------------
+    worksheet.set_paper_size(9); // Paper size 9 = Standard A4
+    worksheet.set_portrait();
+    worksheet.set_print_fit_to_pages(1, 0); // Fits all columns to 1 page wide
+    worksheet.set_margins(0.4, 0.4, 0.6, 0.6, 0.3, 0.3); // left, right, top, bottom, header, footer
+    worksheet.set_header("&C&10&\"Calibri,Bold\"GOVERNMENT RECONCILED SCHEDULE OF RATES (BOQ)");
+    worksheet.set_footer("&L&8Confidential Official Tender Document&R&8Page &P of &N");
+    let _ = worksheet.set_repeat_rows(10, 11);
     // -------------------------------------------------------------
     // Cell Formats matching official NIC/CPWD BoQ templates
     // -------------------------------------------------------------
@@ -991,12 +1005,12 @@ async fn export_handler(Json(payload): Json<ExportPayload>) -> Response {
     let _ = worksheet.set_column_width(6, 22);
     let _ = worksheet.set_column_width(7, 45);
 
-    // 4. Line Items with Live Formulas and Precomputed Values
+    // 4. Line Items with Live Formulas
     let mut current_row: u32 = 12;
     let start_row_excel = 13;
 
     for (idx, item) in payload.items.iter().enumerate() {
-        let excel_r = current_row + 1; // 1-based index in Excel (Row 13, 14, 15...)
+        let excel_r = current_row + 1;
         let applicable_rate = item.official_rate.unwrap_or(item.draft_rate);
         let total_val = (item.quantity * applicable_rate * 100.0).round() / 100.0;
 
@@ -1007,7 +1021,6 @@ async fn export_handler(Json(payload): Json<ExportPayload>) -> Response {
         let _ = worksheet.write_with_format(current_row, 4, &item.unit, &center_fmt);
         let _ = worksheet.write_number_with_format(current_row, 5, applicable_rate, &currency_fmt);
 
-        // Precompute the numeric result so Excel doesn't display 0.00
         let formula = format!("=ROUND(D{}*F{}, 2)", excel_r, excel_r);
         let _ =
             worksheet.write_formula_with_format(current_row, 6, formula.as_str(), &currency_fmt);
@@ -1020,7 +1033,7 @@ async fn export_handler(Json(payload): Json<ExportPayload>) -> Response {
 
     let end_row_excel = current_row;
 
-    // 5. Total in Figures Row with SUM Formula & Precomputed Sum
+    // 5. Total in Figures Row with SUM Formula
     let _ = worksheet.write_with_format(current_row, 0, "Total in Figures", &total_header_fmt);
     let _ = worksheet.write_with_format(current_row, 1, "", &total_header_fmt);
     let _ = worksheet.write_with_format(current_row, 2, "", &total_header_fmt);

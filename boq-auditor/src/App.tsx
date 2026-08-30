@@ -3,11 +3,9 @@ import {
   Upload,
   CheckCircle2,
   AlertTriangle,
-  XCircle,
   Download,
   RefreshCw,
   Trash2,
-  Check,
   Plus,
   Edit2,
   CheckSquare,
@@ -19,6 +17,8 @@ import { Footer } from "./components/Footer";
 export type AuditStatus =
   | "VERIFIED"
   | "RATE_RECTIFIED"
+  | "UNIT_RECTIFIED"
+  | "RATE_AND_UNIT_RECTIFIED"
   | "UNIT_MISMATCH"
   | "NON_SCHEDULE_EXCEPTION";
 
@@ -28,6 +28,7 @@ export interface BOQRow {
   pageNo?: string;
   description: string;
   unit: string;
+  draftUnit?: string;
   masterUnit?: string;
   quantity: number;
   draftRate: number;
@@ -134,12 +135,8 @@ export default function App() {
       const formData = new FormData();
       formData.append("standard", standard);
 
-      masterFiles.forEach((file) => {
-        formData.append("master_file", file);
-      });
-      draftFiles.forEach((file) => {
-        formData.append("draft_file", file);
-      });
+      masterFiles.forEach((file) => formData.append("master_file", file));
+      draftFiles.forEach((file) => formData.append("draft_file", file));
 
       const response = await fetch(`${API_BASE_URL}/api/v1/audit`, {
         method: "POST",
@@ -157,6 +154,28 @@ export default function App() {
       alert(`Audit Execution Failed: ${err.message}`);
     } finally {
       setIsProcessing(false);
+    }
+  };
+
+  // Identifies Non-Schedule (NS) items and unassigned OCR fragments
+  const isNonScheduleItem = (row: BOQRow) => {
+    return (
+      row.status === "NON_SCHEDULE_EXCEPTION" ||
+      row.itemCode.toUpperCase().startsWith("ITEM-") ||
+      row.itemCode.toUpperCase().startsWith("NS-")
+    );
+  };
+
+  // Toggles selection for only Non-Schedule items
+  const handleSelectAllNS = () => {
+    if (!results) return;
+    const nsIds = results.filter(isNonScheduleItem).map((r) => r.id);
+
+    const allNSSelected = nsIds.length > 0 && nsIds.every((id) => selectedIds.includes(id));
+    if (allNSSelected) {
+      setSelectedIds((prev) => prev.filter((id) => !nsIds.includes(id)));
+    } else {
+      setSelectedIds(Array.from(new Set([...selectedIds, ...nsIds])));
     }
   };
 
@@ -184,13 +203,6 @@ export default function App() {
   const handleDeleteSingle = (id: string) => {
     setResults((prev) => (prev ? prev.filter((row) => row.id !== id) : null));
     setSelectedIds((prev) => prev.filter((itemId) => itemId !== id));
-  };
-
-  const handleExceptionDecision = (id: string, decision: "KEEP" | "DISCARD") => {
-    if (!results) return;
-    setResults((prev) =>
-      prev!.map((row) => (row.id === id ? { ...row, userDecision: decision } : row))
-    );
   };
 
   const handleCellUpdate = (id: string, field: keyof BOQRow, value: any) => {
@@ -274,10 +286,10 @@ export default function App() {
       .reduce((acc, row) => acc + row.rectifiedAmount, 0)
     : 0;
 
-  const pendingExceptions =
-    results?.filter(
-      (row) => row.status === "NON_SCHEDULE_EXCEPTION" && !row.userDecision
-    ).length || 0;
+  const nonScheduleCount = results ? results.filter(isNonScheduleItem).length : 0;
+  const nsSelectedCount = results
+    ? results.filter((r) => isNonScheduleItem(r) && selectedIds.includes(r.id)).length
+    : 0;
 
   return (
     <div className="min-h-screen flex flex-col bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 font-sans transition-colors duration-200">
@@ -288,8 +300,8 @@ export default function App() {
         setIsDarkMode={setIsDarkMode}
       />
 
-      <main className="flex-1 max-w-[1520px] w-full mx-auto p-4 sm:p-6 space-y-6">
-        {/* Upload Grid */}
+      <main className="flex-1 max-w-[1540px] w-full mx-auto p-4 sm:p-6 space-y-5">
+        {/* Upload Panels */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div className="border-2 border-dashed border-slate-300 dark:border-slate-800 hover:border-blue-500 bg-white dark:bg-slate-900/40 rounded-xl p-5 text-center transition shadow-sm">
             <input
@@ -301,19 +313,19 @@ export default function App() {
               onChange={(e) => setMasterFiles(Array.from(e.target.files || []))}
             />
             <label htmlFor="master-upload" className="cursor-pointer flex flex-col items-center">
-              <Upload className="w-8 h-8 text-blue-600 dark:text-blue-400 mb-2" />
+              <Upload className="w-7 h-7 text-blue-600 dark:text-blue-400 mb-1.5" />
               <span className="font-semibold text-sm text-slate-900 dark:text-white">
-                Upload Official Master SOR / BOQ
+                Upload Master Schedule of Rates (SOR / DSR)
               </span>
               <span className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                Accepts .xlsx, .pdf, or scanned .jpg / .png (Full books supported)
+                Accepts official CPWD/PWD .pdf, .xlsx, or .xls
               </span>
               {masterFiles.length > 0 && (
-                <div className="mt-2.5 flex flex-wrap gap-1.5 justify-center">
+                <div className="mt-2 flex flex-wrap gap-1 justify-center">
                   {masterFiles.map((f, i) => (
                     <span
                       key={i}
-                      className="px-2.5 py-0.5 bg-blue-100 dark:bg-blue-500/20 text-blue-700 dark:text-blue-300 text-xs rounded-full border border-blue-200 dark:border-blue-500/30 truncate max-w-[200px]"
+                      className="px-2 py-0.5 bg-blue-100 dark:bg-blue-500/20 text-blue-700 dark:text-blue-300 text-[11px] rounded-full truncate max-w-[220px]"
                     >
                       {f.name}
                     </span>
@@ -333,19 +345,19 @@ export default function App() {
               onChange={(e) => setDraftFiles(Array.from(e.target.files || []))}
             />
             <label htmlFor="draft-upload" className="cursor-pointer flex flex-col items-center">
-              <Upload className="w-8 h-8 text-amber-600 dark:text-amber-400 mb-2" />
+              <Upload className="w-7 h-7 text-amber-600 dark:text-amber-400 mb-1.5" />
               <span className="font-semibold text-sm text-slate-900 dark:text-white">
-                Upload Draft Estimate / Field Measurements
+                Upload Draft Measurement / Estimate
               </span>
               <span className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                Accepts .xlsx, .pdf, or multiple scanned photos (.jpg, .png)
+                Accepts scanned photos, WhatsApp images, or draft Excel/PDF
               </span>
               {draftFiles.length > 0 && (
-                <div className="mt-2.5 flex flex-wrap gap-1.5 justify-center">
+                <div className="mt-2 flex flex-wrap gap-1 justify-center">
                   {draftFiles.map((f, i) => (
                     <span
                       key={i}
-                      className="px-2.5 py-0.5 bg-amber-100 dark:bg-amber-500/20 text-amber-700 dark:text-amber-300 text-xs rounded-full border border-amber-200 dark:border-amber-500/30 truncate max-w-[200px]"
+                      className="px-2 py-0.5 bg-amber-100 dark:bg-amber-500/20 text-amber-700 dark:text-amber-300 text-[11px] rounded-full truncate max-w-[220px]"
                     >
                       {f.name}
                     </span>
@@ -356,17 +368,17 @@ export default function App() {
           </div>
         </div>
 
-        {/* Audit Action Button */}
+        {/* Action Button */}
         <div className="flex justify-end">
           <button
             onClick={handleRunAudit}
             disabled={isProcessing || masterFiles.length === 0 || draftFiles.length === 0}
-            className="flex items-center justify-center gap-2 bg-blue-600 hover:bg-blue-500 disabled:bg-slate-300 dark:disabled:bg-slate-800 disabled:text-slate-500 dark:disabled:text-slate-600 text-white px-5 py-2.5 rounded-xl font-bold transition shadow-md text-sm"
+            className="flex items-center justify-center gap-2 bg-blue-600 hover:bg-blue-500 disabled:bg-slate-300 dark:disabled:bg-slate-800 disabled:text-slate-500 text-white px-5 py-2.5 rounded-xl font-bold transition shadow-md text-sm"
           >
             {isProcessing ? (
               <>
                 <RefreshCw className="w-4 h-4 animate-spin" />
-                Auditing Files...
+                Auditing & Reconciling...
               </>
             ) : (
               <>
@@ -380,7 +392,7 @@ export default function App() {
         {/* Results Workspace */}
         {results && (
           <div className="space-y-4">
-            {/* Summary Cards */}
+            {/* Metric Summary Cards */}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-3.5 rounded-xl shadow-sm">
                 <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
@@ -392,7 +404,7 @@ export default function App() {
               </div>
               <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-3.5 rounded-xl shadow-sm">
                 <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
-                  Rectified Official Total
+                  Official Reconciled Total
                 </span>
                 <p className="text-xl font-bold text-emerald-600 dark:text-emerald-400 mt-0.5">
                   ₹{totalRectifiedValue.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
@@ -400,20 +412,31 @@ export default function App() {
               </div>
               <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-3.5 rounded-xl shadow-sm">
                 <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
-                  Non-Schedule Exceptions
+                  Unscheduled Items (Non-DSR)
                 </span>
-                <p
-                  className={`text-xl font-bold mt-0.5 ${pendingExceptions > 0 ? "text-amber-600 dark:text-amber-400" : "text-slate-400"
-                    }`}
-                >
-                  {pendingExceptions} Pending Review
+                <p className="text-xl font-bold text-amber-600 dark:text-amber-400 mt-0.5">
+                  {nonScheduleCount} Detected
                 </p>
               </div>
             </div>
 
-            {/* Table Control Bar */}
+            {/* Smart Control Bar */}
             <div className="flex flex-wrap items-center justify-between gap-2.5 bg-slate-100 dark:bg-slate-900/70 px-4 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800">
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                {/* Specific Non-Schedule Selector */}
+                <button
+                  onClick={handleSelectAllNS}
+                  className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-amber-300 dark:border-amber-700/60 bg-amber-50 dark:bg-amber-950/30 hover:bg-amber-100 text-amber-800 dark:text-amber-300 transition shadow-sm"
+                >
+                  {nsSelectedCount === nonScheduleCount && nonScheduleCount > 0 ? (
+                    <CheckSquare className="w-3.5 h-3.5 text-amber-700 dark:text-amber-400" />
+                  ) : (
+                    <Square className="w-3.5 h-3.5 text-amber-500" />
+                  )}
+                  Select All Non-SOR Items ({nonScheduleCount})
+                </button>
+
+                {/* Standard Select All */}
                 <button
                   onClick={handleSelectAll}
                   className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 text-slate-700 dark:text-slate-200 transition"
@@ -449,23 +472,23 @@ export default function App() {
               </div>
             </div>
 
-            {/* Eye-Level Optimized Table */}
+            {/* Reconciled Schedule Table */}
             <div className="border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden bg-white dark:bg-slate-900/50 shadow-sm">
-              <div className="overflow-x-auto max-h-[68vh]">
+              <div className="overflow-x-auto max-h-[70vh]">
                 <table className="w-full table-fixed text-left text-xs border-collapse">
                   <thead className="sticky top-0 z-10 shadow-sm">
                     <tr className="bg-sky-800 dark:bg-sky-950 text-white font-semibold uppercase tracking-wider">
                       <th className="p-2.5 text-center w-[36px]">#</th>
                       <th className="p-2.5 text-center w-[44px]">Sl.</th>
                       <th className="p-2.5 text-left w-[36%]">Item Description</th>
-                      <th className="p-2.5 text-center w-[100px]">Item Code</th>
-                      <th className="p-2.5 text-center w-[68px]">Qty</th>
-                      <th className="p-2.5 text-center w-[68px]">Units</th>
-                      <th className="p-2.5 text-right w-[92px]">Rate (₹)</th>
+                      <th className="p-2.5 text-center w-[96px]">Item Code</th>
+                      <th className="p-2.5 text-center w-[64px]">Qty</th>
+                      <th className="p-2.5 text-center w-[84px]">Units</th>
+                      <th className="p-2.5 text-right w-[112px]">Rate (₹)</th>
                       <th className="p-2.5 text-right w-[108px]">Total (₹)</th>
-                      <th className="p-2.5 text-left w-[20%]">Amount in Words</th>
-                      <th className="p-2.5 text-center w-[112px]">Status</th>
-                      <th className="p-2.5 text-center w-[84px]">Actions</th>
+                      <th className="p-2.5 text-left w-[19%]">Amount in Words</th>
+                      <th className="p-2.5 text-center w-[124px]">Status</th>
+                      <th className="p-2.5 text-center w-[76px]">Actions</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
@@ -475,15 +498,17 @@ export default function App() {
                       const effectiveRate = row.officialRate ?? row.draftRate;
                       const lineTotal = Math.round(row.quantity * effectiveRate * 100) / 100;
                       const amountInWords = numberToIndianWords(lineTotal);
+                      const isRateFixed = row.status === "RATE_RECTIFIED" || row.status === "RATE_AND_UNIT_RECTIFIED";
+                      const isUnitFixed = row.status === "UNIT_RECTIFIED" || row.status === "RATE_AND_UNIT_RECTIFIED";
 
                       return (
                         <tr
                           key={row.id}
                           className={`hover:bg-slate-50 dark:hover:bg-slate-800/50 transition ${row.userDecision === "DISCARD"
-                              ? "opacity-30 line-through bg-slate-100 dark:bg-slate-900"
-                              : isSelected
-                                ? "bg-blue-50/70 dark:bg-blue-950/30"
-                                : ""
+                            ? "opacity-30 line-through bg-slate-100 dark:bg-slate-900"
+                            : isSelected
+                              ? "bg-blue-50/70 dark:bg-blue-950/30"
+                              : ""
                             }`}
                         >
                           {/* Checkbox */}
@@ -551,7 +576,7 @@ export default function App() {
                             )}
                           </td>
 
-                          {/* Units */}
+                          {/* Units (Fixed vs Original) */}
                           <td className="p-2 text-center align-middle">
                             {isEditing ? (
                               <input
@@ -562,17 +587,24 @@ export default function App() {
                                 }
                                 className="border border-blue-500 rounded px-1 py-0.5 bg-white dark:bg-slate-800 text-xs w-full text-center"
                               />
-                            ) : row.status === "UNIT_MISMATCH" ? (
-                              <span className="text-rose-600 dark:text-rose-400 font-bold block truncate">
-                                {row.unit} <span className="text-[10px]">({row.masterUnit})</span>
-                              </span>
+                            ) : isUnitFixed && row.draftUnit ? (
+                              <div className="flex flex-col items-center leading-tight">
+                                <span className="font-bold text-emerald-700 dark:text-emerald-400 uppercase">
+                                  {row.unit}
+                                </span>
+                                <span className="text-[10px] text-rose-600 dark:text-rose-400 line-through opacity-85 font-semibold">
+                                  Draft: {row.draftUnit}
+                                </span>
+                              </div>
                             ) : (
-                              <span className="text-slate-600 dark:text-slate-400">{row.unit}</span>
+                              <span className="text-slate-700 dark:text-slate-300 font-medium">
+                                {row.unit}
+                              </span>
                             )}
                           </td>
 
-                          {/* Rate */}
-                          <td className="p-2 text-right font-medium align-middle">
+                          {/* Rate (Fixed vs Original) */}
+                          <td className="p-2 text-right align-middle">
                             {isEditing ? (
                               <input
                                 type="number"
@@ -582,8 +614,19 @@ export default function App() {
                                 }
                                 className="border border-blue-500 rounded px-1 py-0.5 bg-white dark:bg-slate-800 text-xs w-full text-right"
                               />
+                            ) : isRateFixed ? (
+                              <div className="flex flex-col items-end leading-tight">
+                                <span className="font-bold text-emerald-700 dark:text-emerald-400">
+                                  ₹{effectiveRate.toFixed(2)}
+                                </span>
+                                <span className="text-[10px] text-amber-600 dark:text-amber-400 line-through opacity-85">
+                                  Draft: ₹{row.draftRate.toFixed(2)}
+                                </span>
+                              </div>
                             ) : (
-                              `₹${effectiveRate.toFixed(2)}`
+                              <span className="font-semibold text-slate-800 dark:text-slate-200">
+                                ₹{effectiveRate.toFixed(2)}
+                              </span>
                             )}
                           </td>
 
@@ -604,14 +647,9 @@ export default function App() {
                                 <CheckCircle2 className="w-3 h-3" /> Verified
                               </span>
                             )}
-                            {row.status === "RATE_RECTIFIED" && (
-                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-semibold bg-amber-100 dark:bg-amber-500/10 text-amber-700 dark:text-amber-400">
-                                <AlertTriangle className="w-3 h-3" /> Rate Fixed
-                              </span>
-                            )}
-                            {row.status === "UNIT_MISMATCH" && (
-                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-semibold bg-rose-100 dark:bg-rose-500/10 text-rose-700 dark:text-rose-400">
-                                <XCircle className="w-3 h-3" /> Unit Error
+                            {(row.status === "RATE_RECTIFIED" || row.status === "UNIT_RECTIFIED" || row.status === "RATE_AND_UNIT_RECTIFIED") && (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-semibold bg-amber-100 dark:bg-amber-500/10 text-amber-800 dark:text-amber-400 border border-amber-200 dark:border-amber-600/30">
+                                <AlertTriangle className="w-3 h-3" /> Auto-Fixed
                               </span>
                             )}
                             {row.status === "NON_SCHEDULE_EXCEPTION" && (
@@ -627,43 +665,18 @@ export default function App() {
                               <button
                                 onClick={() => setEditingRowId(isEditing ? null : row.id)}
                                 className={`p-1 rounded border transition ${isEditing
-                                    ? "bg-blue-600 text-white border-blue-500"
-                                    : "border-slate-300 dark:border-slate-700 text-slate-500 hover:border-blue-500"
+                                  ? "bg-blue-600 text-white border-blue-500"
+                                  : "border-slate-300 dark:border-slate-700 text-slate-500 hover:border-blue-500"
                                   }`}
                                 title={isEditing ? "Save" : "Edit"}
                               >
                                 <Edit2 className="w-3 h-3" />
                               </button>
 
-                              {row.status === "NON_SCHEDULE_EXCEPTION" && (
-                                <>
-                                  <button
-                                    onClick={() => handleExceptionDecision(row.id, "KEEP")}
-                                    className={`p-1 rounded border transition ${row.userDecision === "KEEP"
-                                        ? "bg-emerald-600 text-white border-emerald-500"
-                                        : "border-slate-300 dark:border-slate-700 text-slate-500 hover:text-emerald-600"
-                                      }`}
-                                    title="Keep"
-                                  >
-                                    <Check className="w-3 h-3" />
-                                  </button>
-                                  <button
-                                    onClick={() => handleExceptionDecision(row.id, "DISCARD")}
-                                    className={`p-1 rounded border transition ${row.userDecision === "DISCARD"
-                                        ? "bg-rose-600 text-white border-rose-500"
-                                        : "border-slate-300 dark:border-slate-700 text-slate-500 hover:text-rose-600"
-                                      }`}
-                                    title="Discard"
-                                  >
-                                    <Trash2 className="w-3 h-3" />
-                                  </button>
-                                </>
-                              )}
-
                               <button
                                 onClick={() => handleDeleteSingle(row.id)}
                                 className="p-1 rounded border border-slate-300 dark:border-slate-700 text-slate-400 hover:text-red-600 hover:border-red-500 transition"
-                                title="Delete"
+                                title="Delete Row"
                               >
                                 <Trash2 className="w-3 h-3" />
                               </button>
@@ -684,13 +697,13 @@ export default function App() {
                   Export CPPP Schedule of Rates Excel
                 </p>
                 <p className="text-xs text-slate-500 dark:text-slate-400">
-                  Embeds live formula calculations (`=ROUND(D*F, 2)`, `=SUM()`) and official Indian currency text.
+                  Pre-configured with A4 print scaling, header repetition, and dynamic formula calculations.
                 </p>
               </div>
               <button
                 onClick={handleExportReconciled}
-                disabled={pendingExceptions > 0 || isExporting}
-                className="flex items-center justify-center gap-2 bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-200 dark:disabled:bg-slate-800 disabled:text-slate-400 dark:disabled:text-slate-600 text-white px-5 py-2.5 rounded-xl font-bold transition shadow-sm text-xs sm:text-sm"
+                disabled={isExporting}
+                className="flex items-center justify-center gap-2 bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-200 dark:disabled:bg-slate-800 disabled:text-slate-400 text-white px-5 py-2.5 rounded-xl font-bold transition shadow-sm text-xs sm:text-sm"
               >
                 {isExporting ? (
                   <>
