@@ -17,3 +17,4 @@ pdf-extract = "0.7"
 image = "0.24"
 rusty-tesseract = "1.1"
 regex = "1.10"
+uuid = { version = "1.8", features = ["v4"] }
