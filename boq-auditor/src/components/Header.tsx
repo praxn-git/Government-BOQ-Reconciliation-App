@@ -83,6 +83,13 @@ export const translations = {
     },
 };
 
+// Helper map for display names
+const languageNames: Record<LanguageType, string> = {
+    en: "English",
+    hi: "हिंदी (Hindi)",
+    bn: "বাংলা (Bengali)",
+};
+
 export function Header({
     language,
     setLanguage,
@@ -90,6 +97,21 @@ export function Header({
     setIsDarkMode,
 }: HeaderProps) {
     const t = translations[language];
+
+    // Handler function inside Header component
+    const handleLanguageChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
+        const nextLang = e.target.value as LanguageType;
+        if (nextLang === language) return;
+
+        const targetName = languageNames[nextLang];
+        const isConfirmed = window.confirm(
+            `${targetName} is now being selected. Do you want to change the display language?`
+        );
+
+        if (isConfirmed) {
+            setLanguage(nextLang);
+        }
+    };
 
     return (
         <header className="border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 sticky top-0 z-30 shadow-xs">
@@ -102,10 +124,14 @@ export function Header({
                         <h1 className="text-base font-bold text-slate-900 dark:text-white leading-none">
                             {t.appTitle}
                         </h1>
-                        <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                        <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold bg-blue-100 dark:bg-blue-900/50 text-blue-700 dark:text-blue-300 uppercase tracking-wide">
+                            v1.0
+                        </span>
+                        <p className="text-[11px] text-slate-500 font-semibold dark:text-slate-400 mt-0.5">
                             {t.tagline}
                         </p>
                     </div>
+
                 </div>
 
                 <div className="flex items-center gap-3">
@@ -114,7 +140,7 @@ export function Header({
                         <Languages className="w-4 h-4 text-slate-500 dark:text-slate-400" />
                         <select
                             value={language}
-                            onChange={(e) => setLanguage(e.target.value as LanguageType)}
+                            onChange={handleLanguageChange}
                             className="bg-transparent text-xs font-semibold text-slate-800 dark:text-slate-200 outline-hidden cursor-pointer"
                         >
                             <option value="en" className="dark:bg-slate-900">English</option>

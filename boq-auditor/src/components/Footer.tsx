@@ -8,7 +8,7 @@ export function Footer() {
         <>
             <footer className="mt-auto border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 py-4 text-xs text-slate-500 dark:text-slate-400">
                 <div className="max-w-[1540px] mx-auto px-4 sm:px-6 flex flex-col sm:flex-row items-center justify-between gap-3">
-                    <p className="font-bold">© 2026 GovBOQ Reconciler Engine.<br />Built for Civil Engineering Auditing.</p>
+                    <p className="font-bold">© Owned by PRASUN MANDAL. 2026 GovBOQ Reconciler Engine.<br />Built for Civil Engineering Auditing.</p>
                     <div className="flex items-center gap-5 font-semibold text-slate-600 dark:text-slate-300">
                         <button
                             onClick={() => setActiveModal("about")}
