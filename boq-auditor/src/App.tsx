@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { Header, type LanguageType, translations } from "./components/Header";
 import { Footer } from "./components/Footer";
+import { OcrInspectorModal } from "./components/OcrInspectorModal";
 
 export type StandardType = "central" | "state" | "mixed";
 export type AuditStatus =
@@ -317,8 +318,8 @@ export default function App() {
             <button
               onClick={() => setStandard("central")}
               className={`px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${standard === "central"
-                  ? "bg-blue-600 text-white shadow-xs"
-                  : "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700"
+                ? "bg-blue-600 text-white shadow-xs"
+                : "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700"
                 }`}
             >
               {t.stdCentral}
@@ -326,8 +327,8 @@ export default function App() {
             <button
               onClick={() => setStandard("state")}
               className={`px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${standard === "state"
-                  ? "bg-blue-600 text-white shadow-xs"
-                  : "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700"
+                ? "bg-blue-600 text-white shadow-xs"
+                : "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700"
                 }`}
             >
               {t.stdState}
@@ -335,8 +336,8 @@ export default function App() {
             <button
               onClick={() => setStandard("mixed")}
               className={`px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${standard === "mixed"
-                  ? "bg-indigo-600 text-white shadow-xs"
-                  : "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700"
+                ? "bg-indigo-600 text-white shadow-xs"
+                : "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700"
                 }`}
             >
               {t.stdMixed}
@@ -411,8 +412,14 @@ export default function App() {
           </div>
         </div>
 
-        {/* Action Button */}
-        <div className="flex justify-end">
+        {/* Action Button & Debug Toolbar */}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          {/* Left: OCR Live Diagnostic Inspector */}
+          <div>
+            <OcrInspectorModal draftFile={draftFiles[0]} />
+          </div>
+
+          {/* Right: Main Reconciler Trigger */}
           <button
             onClick={handleRunAudit}
             disabled={isProcessing || masterFiles.length === 0 || draftFiles.length === 0}
@@ -688,8 +695,8 @@ export default function App() {
                               <button
                                 onClick={() => setEditingRowId(isEditing ? null : row.id)}
                                 className={`p-1 rounded border transition cursor-pointer ${isEditing
-                                    ? "bg-blue-600 text-white border-blue-500"
-                                    : "border-slate-300 dark:border-slate-700 text-slate-500 hover:border-blue-500"
+                                  ? "bg-blue-600 text-white border-blue-500"
+                                  : "border-slate-300 dark:border-slate-700 text-slate-500 hover:border-blue-500"
                                   }`}
                                 title={isEditing ? "Save" : "Edit"}
                               >

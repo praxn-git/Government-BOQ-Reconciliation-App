@@ -67,6 +67,90 @@ pub struct ExportPayload {
     pub items: Vec<BOQRow>,
 }
 
+#[derive(Serialize, Deserialize, Debug, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct OCRDebugLine {
+    pub line_number: usize,
+    pub raw_text: String,
+    pub char_count: usize,
+    pub detected_codes: Vec<String>,
+    pub detected_numbers: Vec<f64>,
+    pub detected_units: Vec<String>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct OCRDebugResponse {
+    pub total_raw_lines: usize,
+    pub full_raw_text: String,
+    pub line_breakdown: Vec<OCRDebugLine>,
+}
+
+async fn debug_ocr_handler(
+    mut multipart: Multipart,
+) -> Result<Json<OCRDebugResponse>, (StatusCode, String)> {
+    let mut image_bytes: Vec<u8> = Vec::new();
+    let mut file_name = String::from("uploaded_sample.jpg");
+
+    while let Ok(Some(field)) = multipart.next_field().await {
+        if let Some(name) = field.file_name() {
+            file_name = name.to_string();
+        }
+        image_bytes = field.bytes().await.unwrap_or_default().to_vec();
+        if !image_bytes.is_empty() {
+            break;
+        }
+    }
+
+    if image_bytes.is_empty() {
+        return Err((StatusCode::BAD_REQUEST, "No image uploaded.".into()));
+    }
+
+    // Process image with Tesseract
+    let parsed_rows = parse_image_ocr_safe(&image_bytes, &file_name);
+
+    let num_regex = Regex::new(r"(\d{1,3}(?:,\d{3})*|\d+)(?:\.\d{1,4})?").unwrap();
+    let code_regex = Regex::new(r"(?i)\b(?:P-\d+\s+)?(?:Code\s*(?:no\.?)?\s*)?(\d{1,2}\.\d+(\.\d+)*[A-Za-z]?)\b").unwrap();
+    let unit_regex = Regex::new(r"(?i)\b(cum|cu\.m|sqm|sq\.m|m2|m3|metre|meter|rmt|mtr|kg|nos|each|tonne|mt|quintal|qtl)\b").unwrap();
+
+    let mut line_breakdown = Vec::new();
+    let mut full_text_lines = Vec::new();
+
+    for (idx, row) in parsed_rows.iter().enumerate() {
+        let line_str = row.join(" ").trim().to_string();
+        full_text_lines.push(line_str.clone());
+
+        let codes: Vec<String> = code_regex
+            .find_iter(&line_str)
+            .map(|m| m.as_str().to_string())
+            .collect();
+
+        let numbers: Vec<f64> = num_regex
+            .find_iter(&line_str)
+            .filter_map(|m| m.as_str().replace(',', "").parse::<f64>().ok())
+            .collect();
+
+        let units: Vec<String> = unit_regex
+            .find_iter(&line_str)
+            .map(|m| m.as_str().to_string())
+            .collect();
+
+        line_breakdown.push(OCRDebugLine {
+            line_number: idx + 1,
+            char_count: line_str.chars().count(),
+            raw_text: line_str,
+            detected_codes: codes,
+            detected_numbers: numbers,
+            detected_units: units,
+        });
+    }
+
+    Ok(Json(OCRDebugResponse {
+        total_raw_lines: line_breakdown.len(),
+        full_raw_text: full_text_lines.join("\n"),
+        line_breakdown,
+    }))
+}
 fn normalize_str(s: &str) -> String {
     s.trim()
         .to_lowercase()
@@ -76,19 +160,29 @@ fn normalize_str(s: &str) -> String {
 }
 
 fn normalize_code(s: &str) -> String {
-    s.trim().to_lowercase().replace(' ', "")
+    s.trim()
+        .to_lowercase()
+        .replace(' ', "")
+        .replace('-', "")
+        .replace('/', "")
+        .replace("code", "")
+        .replace("no", "")
+        .replace("item", "")
 }
 
 fn normalize_unit(u: &str) -> String {
     let norm = normalize_str(u);
     match norm.as_str() {
-        "cum" | "cu.m" | "cubic metre" | "cubic meter" => "cum".to_string(),
-        "sqm" | "sq.m" | "square metre" | "square meter" => "sqm".to_string(),
+        "cum" | "cu.m" | "cubic metre" | "cubic meter" | "m3" => "cum".to_string(),
+        "sqm" | "sq.m" | "square metre" | "square meter" | "%sqm" | "%sq.m" | "m2" => "sqm".to_string(),
         "m" | "mtr" | "metre" | "meter" | "rmt" => "metre".to_string(),
-        "kg" => "kg".to_string(),
-        "nos" | "each" | "no" => "nos".to_string(),
+        "kg" | "kilogram" => "kg".to_string(),
+        "nos" | "each" | "no" | "per each" | "number" | "numbers" => "nos".to_string(),
         "quintal" | "qtl" => "qtl".to_string(),
-        "tonne" | "mt" => "mt".to_string(),
+        "tonne" | "mt" | "metric ton" => "mt".to_string(),
+        "litre" | "ltr" | "liter" => "litre".to_string(),
+        "pair" | "pairs" => "pair".to_string(),
+        "set" | "sets" => "set".to_string(),
         _ => norm,
     }
 }
@@ -150,15 +244,12 @@ fn parse_full_dsr_pdf_safe(bytes: &[u8]) -> Vec<MasterEntry> {
         }
     };
 
-    println!(
-        "📄 [PDF] Extracted raw text character count: {}",
-        text.len()
-    );
+    println!("📄 [PDF] Extracted raw text character count: {}", text.len());
 
     let mut entries = Vec::new();
-    let code_regex = Regex::new(r"^(SH-)?\d+(\.\d+)+[A-Za-z]?").unwrap();
+    let code_regex = Regex::new(r"^(?:SH-)?\d+(\.\d+)+[A-Za-z]?").unwrap();
     let unit_regex = Regex::new(r"(?i)\b(cum|cu\.m|sqm|sq\.m|metre|meter|rmt|mtr|kg|nos|each|tonne|mt|quintal|qtl|job|hour|day|pair|set|litre)\b").unwrap();
-    let rate_regex = Regex::new(r"(\d{1,3}(,\d{3})*|\d+)(\.\d{2})?\s*$").unwrap();
+    let rate_regex = Regex::new(r"(\d{1,3}(?:,\d{3})*|\d+)(?:\.\d{2})?\s*$").unwrap();
 
     let mut current_parent_desc = String::new();
 
@@ -207,7 +298,7 @@ fn parse_full_dsr_pdf_safe(bytes: &[u8]) -> Vec<MasterEntry> {
                         clean_desc: normalize_str(&full_description),
                         description: full_description,
                         norm_unit: normalize_unit(&unit),
-                        unit,
+                        unit: normalize_unit(&unit),
                         rate,
                     });
                 }
@@ -217,47 +308,32 @@ fn parse_full_dsr_pdf_safe(bytes: &[u8]) -> Vec<MasterEntry> {
         }
     }
 
-    println!(
-        "✅ [PDF] Successfully extracted {} master DSR items from PDF!",
-        entries.len()
-    );
+    println!("✅ [PDF] Successfully extracted {} master DSR items from PDF!", entries.len());
     entries
 }
 
 fn clean_ocr_description(desc: &str) -> String {
     let cleaned = desc
-        .replace(
-            ['|', '\\', '/', '_', '~', '!', '@', '[', ']', '{', '}'],
-            " ",
-        )
+        .replace(['|', '\\', '/', '_', '~', '!', '@', '[', ']', '{', '}', ';', '*', '`'], " ")
         .replace("  ", " ");
     cleaned.trim().to_string()
 }
 
 fn parse_image_ocr_safe(bytes: &[u8], file_name: &str) -> Vec<Vec<String>> {
-    println!(
-        "🔍 [OCR] Processing incoming image: '{}' ({} bytes)...",
-        file_name,
-        bytes.len()
-    );
+    println!("🔍 [OCR] Processing incoming image: '{}' ({} bytes)...", file_name, bytes.len());
 
     let timestamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
         .as_nanos();
 
-    let ext = if file_name.to_lowercase().ends_with(".png") {
-        "png"
-    } else {
-        "jpg"
-    };
+    let ext = if file_name.to_lowercase().ends_with(".png") { "png" } else { "jpg" };
     let temp_img_path = format!("/tmp/boq_img_{}.{}", timestamp, ext);
 
     if let Ok(img) = image::load_from_memory(bytes) {
         let (w, h) = (img.width(), img.height());
         let processed = if w > 2400 || h > 2400 {
-            img.resize(2400, 2400, image::imageops::FilterType::Lanczos3)
-                .grayscale()
+            img.resize(2400, 2400, image::imageops::FilterType::Lanczos3).grayscale()
         } else {
             img.grayscale()
         };
@@ -283,23 +359,17 @@ fn parse_image_ocr_safe(bytes: &[u8], file_name: &str) -> Vec<Vec<String>> {
     let mut raw_text = match output {
         Ok(out) if out.status.success() => String::from_utf8_lossy(&out.stdout).to_string(),
         Ok(out) => {
-            eprintln!(
-                "⚠️ Tesseract PSM 6 returned non-zero. Stderr: {}",
-                String::from_utf8_lossy(&out.stderr)
-            );
+            eprintln!("⚠️ Tesseract PSM 6 non-zero: {}", String::from_utf8_lossy(&out.stderr));
             String::new()
         }
         Err(e) => {
-            eprintln!(
-                "❌ Failed to execute tesseract binary: {}. Is tesseract in PATH?",
-                e
-            );
+            eprintln!("❌ Failed to execute tesseract binary: {}", e);
             String::new()
         }
     };
 
     if raw_text.trim().is_empty() {
-        println!("🔄 [OCR] Retrying with PSM 3 (Automatic Page Layout)...");
+        println!("🔄 [OCR] Retrying with PSM 3...");
         if let Ok(out) = Command::new("tesseract")
             .arg(&temp_img_path)
             .arg("stdout")
@@ -312,12 +382,7 @@ fn parse_image_ocr_safe(bytes: &[u8], file_name: &str) -> Vec<Vec<String>> {
     }
 
     let _ = std::fs::remove_file(&temp_img_path);
-
-    println!(
-        "🔍 [OCR Output] Extracted {} characters across {} lines",
-        raw_text.len(),
-        raw_text.lines().count()
-    );
+    println!("🔍 [OCR Output] Extracted {} characters across {} lines", raw_text.len(), raw_text.lines().count());
 
     let mut rows = Vec::new();
     for line in raw_text.lines() {
@@ -333,59 +398,41 @@ fn parse_image_ocr_safe(bytes: &[u8], file_name: &str) -> Vec<Vec<String>> {
 fn extract_draft_entries(raw_rows: &[Vec<String>]) -> Vec<DraftEntry> {
     let mut entries = Vec::new();
 
-    let num_regex = Regex::new(r"(\d{1,3}(,\d{3})*|\d+)(\.\d{1,2})?").unwrap();
-    let code_regex = Regex::new(r"(?i)^(SH-)?\d{1,2}\.\d+(\.\d+)*[A-Za-z]?").unwrap();
-    let unit_regex = Regex::new(r"(?i)\b(cum|cu\.m|sqm|sq\.m|%sqm|%sq\.m|metre|meter|rmt|mtr|kg|nos|each|tonne|mt|quintal|qtl|job|hour|day|pair|set|litre)\b").unwrap();
+    let num_regex = Regex::new(r"(\d{1,3}(?:,\d{3})*|\d+)(?:\.\d{1,4})?").unwrap();
+    // Identifies item headers like "P-91 Code no 2.8", "Code no 4.1.3", "P-107 Code no 5.9", "6.1.1", "5.9.21"
+    let header_marker_regex = Regex::new(r"(?i)\b(?:P-\d+\s+)?(?:Code\s*(?:no\.?)?\s*)?(\d{1,2}\.\d{1,3}(?:\.\d{1,3})?[A-Za-z]?)\b").unwrap();
+    let sl_marker_regex = Regex::new(r"^(?:Item\s*|Sl\.?\s*(?:No\.?)?\s*)?(\d{1,2})\s+(?:P-\d+|Code|[A-Z])").unwrap();
+    let unit_regex = Regex::new(r"(?i)\b(cum|cu\.m|sqm|sq\.m|m2|m3|metre|meter|rmt|mtr|kg|nos|each|tonne|mt|quintal|qtl)\b").unwrap();
+    let math_dimension_regex = Regex::new(r"(?i)(\d+\.?\d*\s*[x*×]\s*\d+\.?\d*)|(=\s*-?\d+\.?\d*)").unwrap();
 
-    let math_dimension_regex =
-        Regex::new(r"(?i)(\d+(\.\d+)?\s*[x*×]\s*\d+(\.\d+)?)|(=\s*\d+)|(\b\d+\s*-\s*\d+\b)")
-            .unwrap();
+    let mut pending_desc_parts: Vec<String> = Vec::new();
+    let mut active_code = String::new();
 
     for row in raw_rows {
         if row.is_empty() {
             continue;
         }
 
-        // Case A: Structured Spreadsheet Data
+        // -------------------------------------------------------------
+        // Case A: Structured Spreadsheet Data (.xlsx / .xls)
+        // -------------------------------------------------------------
         if row.len() >= 4 {
             let raw_code = row.get(0).cloned().unwrap_or_default().trim().to_string();
             let raw_desc = row.get(1).cloned().unwrap_or_default().trim().to_string();
-            let raw_unit = row
-                .get(2)
-                .cloned()
-                .unwrap_or_else(|| "nos".into())
-                .trim()
-                .to_string();
-            let qty = row
-                .get(3)
-                .and_then(|s| s.replace(',', "").parse::<f64>().ok())
-                .unwrap_or(1.0);
-            let rate = row
-                .get(4)
-                .and_then(|s| s.replace(',', "").parse::<f64>().ok())
-                .unwrap_or(0.0);
+            let raw_unit = row.get(2).cloned().unwrap_or_else(|| "nos".into()).trim().to_string();
+            let qty = row.get(3).and_then(|s| s.replace(',', "").parse::<f64>().ok()).unwrap_or(0.0);
+            let rate = row.get(4).and_then(|s| s.replace(',', "").parse::<f64>().ok()).unwrap_or(0.0);
             let amt = (qty * rate * 100.0).round() / 100.0;
 
-            if (!raw_code.is_empty() || !raw_desc.is_empty()) && rate > 0.0 {
+            if (!raw_code.is_empty() || !raw_desc.is_empty()) && (qty > 0.0 || rate > 0.0) {
                 entries.push(DraftEntry {
-                    id: format!(
-                        "draft-{}-{}",
-                        std::time::SystemTime::now()
-                            .duration_since(std::time::UNIX_EPOCH)
-                            .unwrap_or_default()
-                            .as_nanos(),
-                        entries.len() + 1
-                    ),
+                    id: format!("draft-{}", entries.len() + 1),
                     norm_code: normalize_code(&raw_code),
-                    item_code: if raw_code.is_empty() {
-                        format!("ITEM-{:02}", entries.len() + 1)
-                    } else {
-                        raw_code
-                    },
+                    item_code: if raw_code.is_empty() { format!("ITEM-{:02}", entries.len() + 1) } else { raw_code },
                     clean_desc: normalize_str(&raw_desc),
                     description: raw_desc,
                     norm_unit: normalize_unit(&raw_unit),
-                    unit: raw_unit,
+                    unit: normalize_unit(&raw_unit),
                     quantity: qty,
                     draft_rate: rate,
                     draft_amount: amt,
@@ -394,114 +441,127 @@ fn extract_draft_entries(raw_rows: &[Vec<String>]) -> Vec<DraftEntry> {
             }
         }
 
-        // Case B: OCR Freeform Scanned Lines
+        // -------------------------------------------------------------
+        // Case B: OCR Scanned Documents / Photos
+        // -------------------------------------------------------------
         let line = row.join(" ").trim().to_string();
+        if line.is_empty() {
+            continue;
+        }
+
         let lower = line.to_lowercase();
 
-        // 1. Skip structural/administrative noise
-        if lower.contains("bill of quantities")
+        // 1. Discard non-English header noise & government logos
+        if lower.contains("description of item")
+            || lower.contains("estimate of work")
+            || lower.contains("rate withinclu")
+            || lower.contains("cost index")
+            || lower.contains("bill of quantities")
+            || lower.contains("tender inviting")
             || lower.contains("page no")
             || lower.contains("total amount")
-            || lower.contains("signature")
-            || lower.contains("abstract of cost")
-            || lower.contains("sub-head")
-            || lower.contains("rate as per")
-            || lower.starts_with("p-")
-            || lower.starts_with("::")
+            || lower.contains("oac set")
             || lower.starts_with("---")
-            || (lower.starts_with('(') && lower.ends_with(')'))
+            || lower.starts_with("::")
         {
             continue;
         }
 
-        let mut item_code = String::new();
-        let mut text_without_code = line.clone();
+        // 2. CRITICAL RESET: If a new Item Header line is detected (e.g. "P-91 Code no 2.8" or "7 P-105 Code no 5.3")
+        // Wipe old buffer so OCR noise from previous sections cannot leak into this item
+        let is_new_header = (lower.contains("code no") || lower.contains("code") || lower.starts_with("p-") || sl_marker_regex.is_match(&line))
+            && header_marker_regex.is_match(&line);
 
-        if let Some(c_mat) = code_regex.find(&line) {
-            item_code = c_mat.as_str().to_string();
-            text_without_code = line[c_mat.end()..].trim().to_string();
+        if is_new_header {
+            if let Some(caps) = header_marker_regex.captures(&line) {
+                if let Some(c) = caps.get(1) {
+                    let code_str = c.as_str().trim();
+                    if code_str.contains('.') {
+                        active_code = code_str.to_string();
+                        pending_desc_parts.clear(); // Fresh start for this item
+                    }
+                }
+            }
         }
 
-        // 2. DISCARD ARITHMETIC / MEASUREMENT BOOK LINES
-        if item_code.is_empty() && math_dimension_regex.is_match(&text_without_code) {
+        // 3. Skip pure dimension calculation rows (e.g. "Side 6 x 6.150 x 0.150 = 5.540")
+        if math_dimension_regex.is_match(&line) && !unit_regex.is_match(&line) {
             continue;
         }
 
-        let cleaned_desc = clean_ocr_description(&text_without_code);
-
-        // 3. SANITY CHECK: Minimum English word requirements
-        let letter_count = cleaned_desc.chars().filter(|c| c.is_alphabetic()).count();
-        let total_chars = cleaned_desc.chars().count();
-
-        if total_chars > 0
-            && (letter_count as f64 / total_chars as f64) < 0.65
-            && item_code.is_empty()
-        {
-            continue;
-        }
-
-        if item_code.is_empty()
-            && (letter_count < 14 || cleaned_desc.split_whitespace().count() < 3)
-        {
-            continue;
-        }
-
-        let unit = if let Some(u_mat) = unit_regex.find(&text_without_code) {
-            u_mat.as_str().to_string()
-        } else {
-            "nos".to_string()
-        };
-
+        // 4. Check for Summary Row: MUST contain a Unit AND valid Numbers
+        let unit_mat = unit_regex.find(&line);
         let numbers: Vec<f64> = num_regex
-            .find_iter(&text_without_code)
+            .find_iter(&line)
             .filter_map(|m| m.as_str().replace(',', "").parse::<f64>().ok())
             .filter(|&n| n > 0.0)
             .collect();
 
-        let (qty, rate) = match numbers.len() {
-            0 => (1.0, 0.0),
-            1 => (numbers[0], 0.0),
-            2 => (numbers[0], numbers[1]),
-            _ => (numbers[numbers.len() - 2], numbers[numbers.len() - 1]),
-        };
+        if let Some(u) = unit_mat {
+            if !numbers.is_empty() {
+                let unit_str = u.as_str();
 
-        let amt = (qty * rate * 100.0).round() / 100.0;
+                let (qty, rate, amt) = match numbers.len() {
+                    1 => (numbers[0], 0.0, 0.0),
+                    2 => (numbers[0], numbers[1], (numbers[0] * numbers[1] * 100.0).round() / 100.0),
+                    _ => {
+                        let q = numbers[0];
+                        let r = numbers[numbers.len() - 2];
+                        let a = numbers[numbers.len() - 1];
+                        (q, r, a)
+                    }
+                };
 
-        entries.push(DraftEntry {
-            id: format!(
-                "draft-{}-{}",
-                std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .unwrap_or_default()
-                    .as_nanos(),
-                entries.len() + 1
-            ),
-            norm_code: normalize_code(&item_code),
-            item_code: if item_code.is_empty() {
-                format!("ITEM-{:02}", entries.len() + 1)
-            } else {
-                item_code
-            },
-            clean_desc: normalize_str(&cleaned_desc),
-            description: cleaned_desc,
-            norm_unit: normalize_unit(&unit),
-            unit,
-            quantity: qty,
-            draft_rate: rate,
-            draft_amount: amt,
-        });
+                let line_desc_clean = clean_ocr_description(&line.replace(unit_str, ""));
+                if line_desc_clean.len() > 3 {
+                    pending_desc_parts.push(line_desc_clean);
+                }
+
+                let full_desc = pending_desc_parts.join(" ");
+
+                // Valid items must have quantity > 0 and a recognized code or spec text
+                if qty > 0.0 && (!active_code.is_empty() || full_desc.len() >= 6) {
+                    let final_code = if !active_code.is_empty() {
+                        active_code.clone()
+                    } else {
+                        format!("ITEM-{:02}", entries.len() + 1)
+                    };
+
+                    entries.push(DraftEntry {
+                        id: format!("draft-{}", entries.len() + 1),
+                        norm_code: normalize_code(&final_code),
+                        item_code: final_code,
+                        clean_desc: normalize_str(&full_desc),
+                        description: full_desc.trim().to_string(),
+                        norm_unit: normalize_unit(unit_str),
+                        unit: normalize_unit(unit_str),
+                        quantity: qty,
+                        draft_rate: rate,
+                        draft_amount: amt,
+                    });
+                }
+
+                pending_desc_parts.clear();
+                active_code.clear();
+                continue;
+            }
+        }
+
+        // 5. Accumulate specification text for the active item
+        let cleaned = clean_ocr_description(&line);
+        let letter_count = cleaned.chars().filter(|c| c.is_alphabetic()).count();
+        if letter_count >= 4 && !math_dimension_regex.is_match(&line) {
+            pending_desc_parts.push(cleaned);
+        }
     }
 
-    println!(
-        "✅ [Draft] Kept {} clean, readable line items",
-        entries.len()
-    );
+    println!("✅ [Draft Extraction] Extracted {} authentic line items", entries.len());
     entries
 }
 
 fn extract_master_entries(raw_rows: &[Vec<String>]) -> Vec<MasterEntry> {
     let mut entries = Vec::new();
-    let code_regex = Regex::new(r"^(SH-)?\d+(\.\d+)+[A-Za-z]?").unwrap();
+    let code_regex = Regex::new(r"^(?:SH-)?\d+(\.\d+)+[A-Za-z]?").unwrap();
 
     for row in raw_rows {
         if row.is_empty() {
@@ -545,7 +605,7 @@ fn extract_master_entries(raw_rows: &[Vec<String>]) -> Vec<MasterEntry> {
                 clean_desc: normalize_str(&desc),
                 description: desc,
                 norm_unit: normalize_unit(&unit),
-                unit,
+                unit: normalize_unit(&unit),
                 rate,
             });
         }
@@ -586,7 +646,7 @@ fn run_parallel_reconciliation(
                 }
             }
 
-            // Pass 2: High-accuracy Fuzzy Description Match (Jaro-Winkler)
+            // Pass 2: Fuzzy Description Match (Jaro-Winkler >= 0.70)
             if matched_master.is_none() && draft.clean_desc.len() >= 6 {
                 let mut best_score = 0.0;
                 let mut candidate: Option<&MasterEntry> = None;
@@ -602,7 +662,7 @@ fn run_parallel_reconciliation(
                     }
                 }
 
-                if best_score >= 0.72 {
+                if best_score >= 0.70 {
                     matched_master = candidate;
                     matched_pass = format!("PASS_2_FUZZY ({:.0}%)", best_score * 100.0);
                 }
@@ -610,7 +670,8 @@ fn run_parallel_reconciliation(
 
             // Construct Final Reconciled Row
             if let Some(m) = matched_master {
-                let had_unit_diff = draft.norm_unit != m.norm_unit;
+                let canonical_unit = normalize_unit(&m.unit);
+                let had_unit_diff = draft.norm_unit != canonical_unit;
                 let had_rate_diff = (m.rate - draft.draft_rate).abs() > 0.01;
 
                 let status = if had_unit_diff && had_rate_diff {
@@ -630,14 +691,11 @@ fn run_parallel_reconciliation(
                     id: draft.id,
                     item_code: m.item_code.clone(),
                     page_no: Some(m.page_no.clone()),
+                    // Crucial: Use the official Master SOR clean description!
                     description: m.description.clone(),
-                    unit: m.unit.clone(), // Automatically adopts the official Master SOR unit
-                    draft_unit: if had_unit_diff {
-                        Some(draft.unit.clone())
-                    } else {
-                        None
-                    },
-                    master_unit: Some(m.unit.clone()),
+                    unit: canonical_unit.clone(),
+                    draft_unit: if had_unit_diff { Some(draft.unit.clone()) } else { None },
+                    master_unit: Some(canonical_unit),
                     quantity: draft.quantity,
                     draft_rate: draft.draft_rate,
                     official_rate: Some(official_rate),
@@ -645,15 +703,7 @@ fn run_parallel_reconciliation(
                     rectified_amount: rectified_amt,
                     status: status.clone(),
                     match_pass: Some(matched_pass),
-                    user_decision: if status == "VERIFIED"
-                        || status == "UNIT_RECTIFIED"
-                        || status == "RATE_RECTIFIED"
-                        || status == "RATE_AND_UNIT_RECTIFIED"
-                    {
-                        Some("KEEP".into())
-                    } else {
-                        None
-                    },
+                    user_decision: Some("KEEP".into()),
                 }
             } else {
                 // Pass 4: Non-Schedule Item
@@ -707,12 +757,7 @@ async fn audit_handler(
         let fname_lower = file_name.to_lowercase();
         let field_lower = field_name.to_lowercase();
 
-        println!(
-            "📦 Field: '{}' | File: '{}' | Size: {} bytes",
-            field_name,
-            file_name,
-            data.len()
-        );
+        println!("📦 Field: '{}' | File: '{}' | Size: {} bytes", field_name, file_name, data.len());
 
         if field_lower.contains("master") {
             if fname_lower.ends_with(".pdf") {
@@ -742,7 +787,6 @@ async fn audit_handler(
                 draft_raw.extend(draft_items);
             } else {
                 let rows = parse_image_ocr_safe(&data, &file_name);
-                println!("🖼️ OCR raw lines found: {}", rows.len());
                 let items = extract_draft_entries(&rows);
                 println!("📋 Extracted {} draft items from image", items.len());
                 draft_raw.extend(items);
@@ -750,30 +794,15 @@ async fn audit_handler(
         }
     }
 
-    println!(
-        "📊 Final Totals: Master Entries = {}, Draft Entries = {}",
-        master_raw.len(),
-        draft_raw.len()
-    );
-
     if master_raw.is_empty() {
-        return Err((
-            StatusCode::BAD_REQUEST,
-            "Master schedule returned 0 items.".to_string(),
-        ));
+        return Err((StatusCode::BAD_REQUEST, "Master schedule returned 0 items.".to_string()));
     }
     if draft_raw.is_empty() {
-        return Err((
-            StatusCode::BAD_REQUEST,
-            "Draft images/files returned 0 items. Please ensure Tesseract is installed and the image contains readable text.".to_string(),
-        ));
+        return Err((StatusCode::BAD_REQUEST, "Draft images/files returned 0 items. Ensure image is clear and contains quantity/unit values.".to_string()));
     }
 
     let reconciled = run_parallel_reconciliation(draft_raw, &master_raw);
-    println!(
-        "✅ Audit complete: {} reconciled items returned",
-        reconciled.len()
-    );
+    println!("✅ Audit complete: {} reconciled items returned", reconciled.len());
 
     Ok(Json(reconciled))
 }
@@ -786,26 +815,9 @@ fn number_to_indian_words(num: f64) -> String {
 
     fn convert_below_thousand(n: u64) -> String {
         let units = [
-            "",
-            "One",
-            "Two",
-            "Three",
-            "Four",
-            "Five",
-            "Six",
-            "Seven",
-            "Eight",
-            "Nine",
-            "Ten",
-            "Eleven",
-            "Twelve",
-            "Thirteen",
-            "Fourteen",
-            "Fifteen",
-            "Sixteen",
-            "Seventeen",
-            "Eighteen",
-            "Nineteen",
+            "", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine",
+            "Ten", "Eleven", "Twelve", "Thirteen", "Fourteen", "Fifteen", "Sixteen",
+            "Seventeen", "Eighteen", "Nineteen",
         ];
         let tens = [
             "", "", "Twenty", "Thirty", "Forty", "Fifty", "Sixty", "Seventy", "Eighty", "Ninety",
@@ -867,145 +879,86 @@ async fn export_handler(Json(payload): Json<ExportPayload>) -> Response {
     let worksheet = workbook.add_worksheet();
     let _ = worksheet.set_name("BoQ1");
 
-    // -------------------------------------------------------------
-    // Official A4 Print & Page Fit Configuration
-    // -------------------------------------------------------------
-    worksheet.set_paper_size(9); // Paper size 9 = Standard A4
+    worksheet.set_paper_size(9);
     worksheet.set_portrait();
-    worksheet.set_print_fit_to_pages(1, 0); // Fits all columns to 1 page wide
-    worksheet.set_margins(0.4, 0.4, 0.6, 0.6, 0.3, 0.3); // left, right, top, bottom, header, footer
+    worksheet.set_print_fit_to_pages(1, 0);
+    worksheet.set_margins(0.4, 0.4, 0.6, 0.6, 0.3, 0.3);
     worksheet.set_header("&C&10&\"Calibri,Bold\"GOVERNMENT RECONCILED SCHEDULE OF RATES (BOQ)");
     worksheet.set_footer("&L&8Confidential Official Tender Document&R&8Page &P of &N");
-    let _ = worksheet.set_repeat_rows(10, 11);
-    // -------------------------------------------------------------
-    // Cell Formats matching official NIC/CPWD BoQ templates
-    // -------------------------------------------------------------
-    let title_fmt = Format::new().set_bold().set_font_size(11);
+    let _ = worksheet.set_repeat_rows(9, 11);
 
-    let notice_fmt = Format::new()
-        .set_bold()
-        .set_font_size(9)
-        .set_font_color(Color::RGB(0xB91C1C))
-        .set_text_wrap();
+    let title_fmt = Format::new().set_bold().set_font_size(10);
+    let portal_meta_fmt = Format::new().set_font_size(9).set_font_color(Color::RGB(0x64748B));
+    let notice_fmt = Format::new().set_bold().set_font_size(9).set_font_color(Color::RGB(0xB91C1C)).set_text_wrap();
+    let col_type_fmt = Format::new().set_bold().set_font_size(9).set_align(FormatAlign::Center).set_background_color(Color::RGB(0xE2E8F0)).set_border(FormatBorder::Thin);
+    let header_fmt = Format::new().set_bold().set_font_size(10).set_align(FormatAlign::Center).set_align(FormatAlign::VerticalCenter).set_background_color(Color::RGB(0x0284C7)).set_font_color(Color::White).set_border(FormatBorder::Thin).set_text_wrap();
+    let num_index_fmt = Format::new().set_bold().set_font_size(9).set_align(FormatAlign::Center).set_background_color(Color::RGB(0xBAE6FD)).set_border(FormatBorder::Thin);
+    let cell_fmt = Format::new().set_font_size(10).set_border(FormatBorder::Thin).set_align(FormatAlign::VerticalCenter).set_text_wrap();
+    let center_fmt = Format::new().set_font_size(10).set_align(FormatAlign::Center).set_align(FormatAlign::VerticalCenter).set_border(FormatBorder::Thin);
+    let currency_fmt = Format::new().set_font_size(10).set_num_format("0.00").set_align(FormatAlign::Right).set_align(FormatAlign::VerticalCenter).set_border(FormatBorder::Thin);
+    let total_header_fmt = Format::new().set_bold().set_font_size(10).set_background_color(Color::RGB(0xF1F5F9)).set_border(FormatBorder::Thin);
+    let total_val_fmt = Format::new().set_bold().set_font_size(11).set_font_color(Color::RGB(0xB91C1C)).set_num_format("0.00").set_background_color(Color::RGB(0xFEF3C7)).set_border(FormatBorder::Thin);
 
-    let col_type_fmt = Format::new()
-        .set_bold()
-        .set_font_size(9)
-        .set_align(FormatAlign::Center)
-        .set_background_color(Color::RGB(0xE2E8F0));
-
-    let header_fmt = Format::new()
-        .set_bold()
-        .set_font_size(10)
-        .set_align(FormatAlign::Center)
-        .set_align(FormatAlign::VerticalCenter)
-        .set_background_color(Color::RGB(0x0284C7))
-        .set_font_color(Color::White)
-        .set_border(FormatBorder::Thin)
-        .set_text_wrap();
-
-    let num_index_fmt = Format::new()
-        .set_bold()
-        .set_font_size(9)
-        .set_align(FormatAlign::Center)
-        .set_background_color(Color::RGB(0xBAE6FD))
-        .set_border(FormatBorder::Thin);
-
-    let cell_fmt = Format::new()
-        .set_font_size(10)
-        .set_border(FormatBorder::Thin)
-        .set_align(FormatAlign::VerticalCenter)
-        .set_text_wrap();
-
-    let center_fmt = Format::new()
-        .set_font_size(10)
-        .set_align(FormatAlign::Center)
-        .set_align(FormatAlign::VerticalCenter)
-        .set_border(FormatBorder::Thin);
-
-    let currency_fmt = Format::new()
-        .set_font_size(10)
-        .set_num_format("0.00")
-        .set_align(FormatAlign::Right)
-        .set_align(FormatAlign::VerticalCenter)
-        .set_border(FormatBorder::Thin);
-
-    let total_header_fmt = Format::new()
-        .set_bold()
-        .set_font_size(10)
-        .set_background_color(Color::RGB(0xF1F5F9))
-        .set_border(FormatBorder::Thin);
-
-    let total_val_fmt = Format::new()
-        .set_bold()
-        .set_font_size(11)
-        .set_font_color(Color::RGB(0xB91C1C))
-        .set_num_format("0.00")
-        .set_background_color(Color::RGB(0xFEF3C7))
-        .set_border(FormatBorder::Thin);
-
-    // 1. Header Cards
     let _ = worksheet.write_with_format(0, 0, "Percentage BoQ", &title_fmt);
-    let _ = worksheet.write_with_format(
-        1,
-        0,
-        "Tender Inviting Authority: Executive Engineer, PWD / CPWD Division",
-        &title_fmt,
-    );
-    let _ = worksheet.write_with_format(
-        2,
-        0,
-        "Name of Work: Reconciled Official Schedule of Rates Audit",
-        &title_fmt,
-    );
-    let _ =
-        worksheet.write_with_format(3, 0, "Contract No: WBPWD/CPWD/RECONCILED/2026", &title_fmt);
-    let _ = worksheet.write_with_format(5, 0, "Bidder Name :", &title_fmt);
+    let _ = worksheet.write_with_format(1, 0, "BoQ_Ver3.0", &portal_meta_fmt);
+    let _ = worksheet.write_with_format(1, 1, "Percentage", &portal_meta_fmt);
+    let _ = worksheet.write_with_format(1, 2, "Normal", &portal_meta_fmt);
+    let _ = worksheet.write_with_format(1, 3, "INR Only", &portal_meta_fmt);
+    let _ = worksheet.write_with_format(1, 4, "INR", &portal_meta_fmt);
+    let _ = worksheet.write_with_format(2, 0, "Select, At Par, Excess (+), Less (-)", &portal_meta_fmt);
+    let _ = worksheet.write_with_format(3, 0, "Tender Inviting Authority: Executive Engineer, PWD / CPWD Division", &title_fmt);
+    let _ = worksheet.write_with_format(4, 0, "Name of Work: Reconciled Official Schedule of Rates Audit", &title_fmt);
+    let _ = worksheet.write_with_format(5, 0, "Contract No: WBPWD/CPWD/RECONCILED/2026", &title_fmt);
+    let _ = worksheet.write_with_format(7, 0, "Bidder Name :", &title_fmt);
 
     let _ = worksheet.write_with_format(
-        7,
+        8,
         0,
-        "PRICE SCHEDULE\n(This BOQ template must not be modified/replaced by the bidder and the same should be uploaded after filling the relevent columns, else the bidder is liable to be rejected for this tender.)",
+        "PRICE SCHEDULE\n(This BOQ template must not be modified/replaced by the bidder and the same should be uploaded after filling the relevent columns, else the bidder is liable to be rejected for this tender. Bidders are allowed to enter the Bidder Name and Values only )",
         &notice_fmt,
     );
 
-    // 2. Data Type Identifiers (Row 9)
     let _ = worksheet.write_with_format(9, 0, "NUMBER #", &col_type_fmt);
     let _ = worksheet.write_with_format(9, 1, "TEXT #", &col_type_fmt);
     let _ = worksheet.write_with_format(9, 2, "TEXT #", &col_type_fmt);
     let _ = worksheet.write_with_format(9, 3, "NUMBER #", &col_type_fmt);
     let _ = worksheet.write_with_format(9, 4, "TEXT #", &col_type_fmt);
     let _ = worksheet.write_with_format(9, 5, "NUMBER", &col_type_fmt);
-    let _ = worksheet.write_with_format(9, 6, "NUMBER #", &col_type_fmt);
-    let _ = worksheet.write_with_format(9, 7, "TEXT #", &col_type_fmt);
+    let _ = worksheet.write_with_format(9, 52, "NUMBER #", &col_type_fmt);
+    let _ = worksheet.write_with_format(9, 53, "NUMBER #", &col_type_fmt);
+    let _ = worksheet.write_with_format(9, 54, "TEXT #", &col_type_fmt);
 
-    // 3. Table Column Headers (Row 10 & 11)
-    let headers = [
-        "Sl.\nNo.",
-        "Item Description",
-        "Item Code / Make",
-        "Quantity",
-        "Units",
-        "Estimated\nRate",
-        "TOTAL AMOUNT\nIncluding All Taxes",
-        "TOTAL AMOUNT\nIn Words",
+    let visible_headers = [
+        (0, "Sl.\nNo.", 1),
+        (1, "Item Description", 2),
+        (2, "Item Code / Make", 3),
+        (3, "Quantity", 4),
+        (4, "Units", 5),
+        (5, "Estimated Rate", 6),
+        (52, "TOTAL AMOUNT\nIncluding All Taxes", 53),
+        (53, "TOTAL AMOUNT\nWith Taxes", 54),
+        (54, "TOTAL AMOUNT\nIn Words", 55),
     ];
 
-    for (col, h) in headers.iter().enumerate() {
-        let _ = worksheet.write_with_format(10, col as u16, *h, &header_fmt);
-        let _ = worksheet.write_with_format(11, col as u16, (col + 1) as u32, &num_index_fmt);
+    for &(col, h_text, col_idx) in &visible_headers {
+        let _ = worksheet.write_with_format(10, col, h_text, &header_fmt);
+        let _ = worksheet.write_with_format(11, col, col_idx as u32, &num_index_fmt);
     }
 
     let _ = worksheet.set_column_width(0, 8);
-    let _ = worksheet.set_column_width(1, 55);
-    let _ = worksheet.set_column_width(2, 18);
-    let _ = worksheet.set_column_width(3, 14);
-    let _ = worksheet.set_column_width(4, 12);
+    let _ = worksheet.set_column_width(1, 58);
+    let _ = worksheet.set_column_width(2, 16);
+    let _ = worksheet.set_column_width(3, 12);
+    let _ = worksheet.set_column_width(4, 10);
     let _ = worksheet.set_column_width(5, 16);
-    let _ = worksheet.set_column_width(6, 22);
-    let _ = worksheet.set_column_width(7, 45);
+    let _ = worksheet.set_column_width(52, 22);
+    let _ = worksheet.set_column_width(53, 22);
+    let _ = worksheet.set_column_width(54, 45);
 
-    // 4. Line Items with Live Formulas
+    for c in 6..=51 {
+        let _ = worksheet.set_column_hidden(c);
+    }
+
     let mut current_row: u32 = 12;
     let start_row_excel = 13;
 
@@ -1022,18 +975,19 @@ async fn export_handler(Json(payload): Json<ExportPayload>) -> Response {
         let _ = worksheet.write_number_with_format(current_row, 5, applicable_rate, &currency_fmt);
 
         let formula = format!("=ROUND(D{}*F{}, 2)", excel_r, excel_r);
-        let _ =
-            worksheet.write_formula_with_format(current_row, 6, formula.as_str(), &currency_fmt);
+        let _ = worksheet.write_formula_with_format(current_row, 52, formula.as_str(), &currency_fmt);
+
+        let formula_bb = format!("=BA{}", excel_r);
+        let _ = worksheet.write_formula_with_format(current_row, 53, formula_bb.as_str(), &currency_fmt);
 
         let words = number_to_indian_words(total_val);
-        let _ = worksheet.write_with_format(current_row, 7, words, &cell_fmt);
+        let _ = worksheet.write_with_format(current_row, 54, words, &cell_fmt);
 
         current_row += 1;
     }
 
     let end_row_excel = current_row;
 
-    // 5. Total in Figures Row with SUM Formula
     let _ = worksheet.write_with_format(current_row, 0, "Total in Figures", &total_header_fmt);
     let _ = worksheet.write_with_format(current_row, 1, "", &total_header_fmt);
     let _ = worksheet.write_with_format(current_row, 2, "", &total_header_fmt);
@@ -1041,10 +995,12 @@ async fn export_handler(Json(payload): Json<ExportPayload>) -> Response {
     let _ = worksheet.write_with_format(current_row, 4, "", &total_header_fmt);
     let _ = worksheet.write_with_format(current_row, 5, "", &total_header_fmt);
 
-    let sum_formula = format!("=SUM(G{}:G{})", start_row_excel, end_row_excel);
-    let _ =
-        worksheet.write_formula_with_format(current_row, 6, sum_formula.as_str(), &total_val_fmt);
-    let _ = worksheet.write_with_format(current_row, 7, "", &total_header_fmt);
+    let sum_formula = format!("=SUM(BA{}:BA{})", start_row_excel, end_row_excel);
+    let _ = worksheet.write_formula_with_format(current_row, 52, sum_formula.as_str(), &total_val_fmt);
+
+    let sum_formula_bb = format!("=SUM(BB{}:BB{})", start_row_excel, end_row_excel);
+    let _ = worksheet.write_formula_with_format(current_row, 53, sum_formula_bb.as_str(), &total_val_fmt);
+    let _ = worksheet.write_with_format(current_row, 54, "", &total_header_fmt);
 
     let buffer = workbook.save_to_buffer().unwrap_or_default();
 
@@ -1052,9 +1008,7 @@ async fn export_handler(Json(payload): Json<ExportPayload>) -> Response {
         [
             (
                 header::CONTENT_TYPE,
-                HeaderValue::from_static(
-                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                ),
+                HeaderValue::from_static("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
             ),
             (
                 header::CONTENT_DISPOSITION,
@@ -1080,12 +1034,10 @@ async fn main() {
         .allow_headers(tower_http::cors::Any);
 
     let app = Router::new()
-        .route(
-            "/",
-            get(|| async { "GovBOQ Rust Multi-Format Engine Active" }),
-        )
+        .route("/", get(|| async { "GovBOQ Rust Multi-Format Engine Active" }))
         .route("/api/v1/audit", post(audit_handler))
         .route("/api/v1/export", post(export_handler))
+        .route("/api/v1/debug-ocr", post(debug_ocr_handler)) // added this line
         .layer(cors)
         .layer(DefaultBodyLimit::max(250 * 1024 * 1024));
 
